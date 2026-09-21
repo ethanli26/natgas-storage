@@ -1,0 +1,21 @@
+# Pinned so a fresh `pip install -r requirements.txt` reproduces the exact environment
+# this repo was built and tested with (Python 3.13, macOS arm64).
+
+# --- core data stack ---
+pandas==3.0.6
+numpy==2.5.3
+pyarrow==25.0.1        # parquet read/write for data/processed/
+requests==2.34.2       # all HTTP calls (EIA API, NOAA, EIA .xls files)
+xlrd==2.0.2            # reads EIA's legacy .xls storage history / revisions files
+
+# --- modeling + evaluation ---
+xgboost==3.4.1         # gradient boosting model (macOS needs `brew install libomp`)
+statsmodels==0.15.0    # OLS with robust standard errors for the price-reaction regression
+
+# --- exploration + output ---
+matplotlib==3.11.2
+jupyterlab==4.6.3
+ipykernel==7.3.0
+
+# --- tests ---
+pytest==9.1.1

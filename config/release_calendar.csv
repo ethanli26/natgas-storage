@@ -1,0 +1,32 @@
+# EIA Weekly Natural Gas Storage Report: exceptions to the standard Thursday 10:30 ET release.
+# Transcribed from EIA's holiday schedule page https://ir.eia.gov/ngs/schedule.html
+# (live page for 2025-2026; Internet Archive snapshots of that page for 2019-2023).
+# week_ending is not stored; it is derived in release_calendar.week_ending_for_release()
+# and checked by tests/test_release_calendar.py.
+# TODO(2024): the archived 2024 schedule could not be retrieved yet (archive.org rate limit).
+#   Until it is added, 2024 holiday weeks fall back to the Thursday default, which is
+#   probably wrong around July 4 (Thu), Thanksgiving (Thu), and Christmas/New Year.
+release_date,release_time,holiday,source
+2019-01-04,10:30,New Year's Day (Tue 2019-01-01),archive.org 2019-12-29
+2019-07-03,12:00,Independence Day (Thu),archive.org 2019-12-29
+2019-11-27,12:00,Thanksgiving (Thu),archive.org 2019-12-29
+2019-12-27,10:30,Christmas (Wed),archive.org 2019-12-29
+2020-01-03,10:30,New Year's Day (Wed),archive.org 2019-12-29
+2020-11-13,10:30,Veterans Day (Wed),archive.org 2020-12-17
+2020-11-25,12:00,Thanksgiving (Thu),archive.org 2020-12-17
+2020-12-23,12:00,Christmas Eve closure (Thu),archive.org 2020-12-17
+2021-01-22,10:30,Inauguration Day (Wed),archive.org 2021-12-16
+2021-11-10,12:00,Veterans Day (Thu),archive.org 2021-12-16
+2021-11-24,12:00,Thanksgiving (Thu),archive.org 2021-12-16
+2022-11-23,12:00,Thanksgiving (Thu),archive.org 2022-11-06
+2023-07-07,10:30,Independence Day (Tue),archive.org 2022-11-06
+2023-11-22,12:00,Thanksgiving (Thu),archive.org 2022-11-06
+2025-01-03,10:30,New Year's Day (Wed),ir.eia.gov live 2026-09-20
+2025-01-08,12:00,National Day of Mourning (Thu),ir.eia.gov live 2026-09-20
+2025-06-18,12:00,Juneteenth (Thu),ir.eia.gov live 2026-09-20
+2025-11-14,10:30,Veterans Day (Tue),ir.eia.gov live 2026-09-20
+2025-11-26,12:00,Thanksgiving (Thu),ir.eia.gov live 2026-09-20
+2025-12-29,12:00,Christmas (Thu; updated),ir.eia.gov live 2026-09-20
+2025-12-31,12:00,New Year's Day (Thu 2026-01-01),ir.eia.gov live 2026-09-20
+2026-11-13,10:30,Veterans Day (Wed),ir.eia.gov live 2026-09-20
+2026-11-25,12:00,Thanksgiving (Thu),ir.eia.gov live 2026-09-20

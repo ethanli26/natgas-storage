@@ -1,0 +1,60 @@
+# ---------------------------------------------------------------------------
+# natgas-storage configuration.
+#
+#   cp config/config.example.toml config/config.toml     # then add your key
+#
+# config/config.toml is gitignored so your API key never gets committed.
+# Every path is relative to the repo root.
+# ---------------------------------------------------------------------------
+
+[eia]
+# Free key, instant by email: https://www.eia.gov/opendata/register.php
+# The EIA_API_KEY environment variable overrides this value if set.
+# Left blank, the code falls back to EIA's shared "DEMO_KEY", which is limited
+# to a handful of requests per hour: fine for a first look, not for daily use.
+api_key = ""
+base_url = "https://api.eia.gov/v2"
+# Weekly Natural Gas Storage Report (WNGSR) files that are not in the API:
+# latest-vintage history by region, and the original values of revised weeks.
+wngsr_history_url = "https://ir.eia.gov/ngs/ngshistory.xls"
+wngsr_revisions_url = "https://ir.eia.gov/ngs/revisions.xls"
+
+[noaa]
+# NCEI Access Data Service: GHCN-Daily station data, no token required.
+base_url = "https://www.ncei.noaa.gov/access/services/data/v1"
+stations_file = "config/stations.csv"
+base_temp_f = 65.0
+# POINT-IN-TIME: a station's value for day D is treated as usable only from
+# the start of day D + this many days. We observed GHCN-Daily arriving about
+# 2 to 3 days late, so 3 is deliberately conservative.
+availability_lag_days = 3
+
+[data]
+start_date = "2020-01-01"    # a year of warm-up before the 5-year analysis window
+raw_dir = "data/raw"
+processed_dir = "data/processed"
+reports_dir = "reports"
+# Raw pulls whose date range ends within this many days of today count as
+# "recent" and are re-downloaded once they are older than cache_max_age_hours.
+# Older chunks are immutable and always reused from data/raw/.
+recent_window_days = 45
+cache_max_age_hours = 12
+
+[calendar]
+# Holiday exceptions to the standard Thursday 10:30 ET release, transcribed
+# from EIA's published schedule (see the file header for sources).
+release_overrides_file = "config/release_calendar.csv"
+
+[publication_lags]
+# POINT-IN-TIME: EIA monthly data (production, LNG exports) appear in the
+# Natural Gas Monthly about 2 months after the month ends. Month M is
+# treated as available from the 1st of month M + this lag.
+monthly_months = 3
+
+[llm]
+# Optional step that writes the brief's plain-English driver explanation.
+# Off by default. The stub targets a local Ollama server so nothing leaves
+# this machine.
+enabled = false
+ollama_url = "http://localhost:11434/api/generate"
+model = "llama3.2:3b"

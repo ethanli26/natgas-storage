@@ -1,0 +1,19 @@
+# Secrets: the real config holds your EIA API key. Only the example is committed.
+config/config.toml
+
+# Data is reproducible from the APIs (and raw/ is large); keep folders, not contents.
+data/raw/*
+!data/raw/.gitkeep
+!data/raw/manual/
+data/processed/*
+!data/processed/.gitkeep
+reports/*
+!reports/.gitkeep
+
+.venv/
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+.pytest_cache/
+.DS_Store
+.claude/

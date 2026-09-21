@@ -1,0 +1,68 @@
+"""Command-line entry point. Data flows one way: ingest -> features -> model -> backtest -> brief.
+
+    python -m natgas.pipeline ingest [--source eia|noaa|all] [--refresh]
+    python -m natgas.pipeline features
+    python -m natgas.pipeline model
+    python -m natgas.pipeline backtest
+    python -m natgas.pipeline brief
+    python -m natgas.pipeline all          # every stage in order, stops at the first stub
+
+Each stage reads only files written by earlier stages (data/processed/) and
+writes its own outputs. No stage calls back into an earlier one. So any
+stage can be re-run alone, and "what did the model see?" is answered by
+opening the parquet file it read.
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+
+from natgas import backtest, features, model, output
+from natgas.config import load_settings
+from natgas.ingest import eia, noaa
+
+STAGES = ["ingest", "features", "model", "backtest", "brief"]
+log = logging.getLogger("natgas.pipeline")
+
+
+def run_ingest(settings, source: str = "all", refresh: bool = False) -> None:
+    if source in ("noaa", "all"):
+        noaa.ingest_weather(settings, refresh=refresh)
+    if source in ("eia", "all"):
+        eia.ingest_all(settings, refresh=refresh)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m natgas.pipeline", description=__doc__.split("\n")[0])
+    parser.add_argument("stage", choices=[*STAGES, "all"])
+    parser.add_argument("--source", choices=["eia", "noaa", "all"], default="all", help="ingest only")
+    parser.add_argument("--refresh", action="store_true", help="ignore cached raw downloads")
+    parser.add_argument("--config", default=None, help="path to a config .toml (default config/config.toml)")
+    args = parser.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    settings = load_settings(args.config)
+
+    runners = {
+        "ingest": lambda: run_ingest(settings, args.source, args.refresh),
+        "features": lambda: features.run(settings),
+        "model": lambda: model.run(settings),
+        "backtest": lambda: backtest.run(settings),
+        "brief": lambda: output.run(settings),
+    }
+    for stage in STAGES if args.stage == "all" else [args.stage]:
+        log.info("=== stage: %s", stage)
+        try:
+            runners[stage]()
+        except NotImplementedError as e:
+            log.warning("stage %r is still a stub: %s", stage, e)
+            return 2
+        except eia.EIAError as e:
+            log.error("%s", e)
+            return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
