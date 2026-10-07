@@ -44,6 +44,9 @@ class Settings:
     # point-in-time
     release_overrides_file: Path
     monthly_publication_lag_months: int
+    # model
+    model_sample_start: str
+    min_train_weeks: int
     # optional LLM step
     llm_enabled: bool
     ollama_url: str
@@ -92,6 +95,8 @@ def load_settings(config_path: str | Path | None = None, root: Path = REPO_ROOT)
         cache_max_age_hours=float(cfg["data"]["cache_max_age_hours"]),
         release_overrides_file=p(cfg["calendar"]["release_overrides_file"]),
         monthly_publication_lag_months=int(cfg["publication_lags"]["monthly_months"]),
+        model_sample_start=cfg["model"]["sample_start"],
+        min_train_weeks=int(cfg["model"]["min_train_weeks"]),
         llm_enabled=bool(cfg["llm"]["enabled"]),
         ollama_url=cfg["llm"]["ollama_url"],
         llm_model=cfg["llm"]["model"],

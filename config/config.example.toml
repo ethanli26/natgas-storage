@@ -30,7 +30,7 @@ base_temp_f = 65.0
 availability_lag_days = 3
 
 [data]
-start_date = "2020-01-01"    # a year of warm-up before the 5-year analysis window
+start_date = "2009-01-01"    # a year of warm-up before the 2010 model sample (placeholder start, see [model])
 raw_dir = "data/raw"
 processed_dir = "data/processed"
 reports_dir = "reports"
@@ -50,6 +50,13 @@ release_overrides_file = "config/release_calendar.csv"
 # Natural Gas Monthly about 2 months after the month ends. Month M is
 # treated as available from the 1st of month M + this lag.
 monthly_months = 3
+
+[model]
+# First storage week in the model sample. PLACEHOLDER: 2010 is where the EIA
+# weekly history starts. Pin the final date once every driver series is settled.
+sample_start = "2010-01-01"
+# Expanding walk-forward: this many weeks of training before the first scored week.
+min_train_weeks = 156
 
 [llm]
 # Optional step that writes the brief's plain-English driver explanation.
