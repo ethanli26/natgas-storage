@@ -10,16 +10,19 @@ release day the week's weather is fully observed, so this is really a
 Using the observed weather of the report week is legitimate; using anything
 published after ``release_at`` is not.
 
-Implemented now (the exploration notebook uses them):
-    storage_week_ending, weekly_degree_days, storage_change_latest_vintage
-Stubbed (next build phase):
-    build_target, build_feature_table, add_surprise, run
+Target (decided 2026-09-30): Bloomberg's ``Actual`` from the consensus
+export, i.e. the headline change *as printed on release day*. That is what
+the market reacted to and what the survey tried to predict. It is not
+rebuilt from EIA's revision files.
+
+The feature table is BLIND to consensus: consensus is the benchmark the
+model is scored against in the backtest, never an input.
 
 LOOKAHEAD RISKS in this stage (what the stubs must avoid, and tests check):
   1. The current level. "Storage vs 5-year average" must use LAST week's
      reported level. This week's level is the answer.
-  2. Revised storage. Build the target and the lagged-storage features from
-     first-reported values (eia_wngsr_revisions), not today's revised series.
+  2. Revised storage. Build the lagged-storage features from first-reported
+     levels (eia_wngsr_revisions), not today's revised series.
   3. Monthly data joined by the month it describes. June production is
      published around the end of August. Always join on ``available_at``
      via ``pit.asof_before``, never on calendar month.
@@ -34,11 +37,23 @@ LOOKAHEAD RISKS in this stage (what the stubs must avoid, and tests check):
 """
 from __future__ import annotations
 
+import logging
+
+import numpy as np
 import pandas as pd
 
+from natgas import pit
 from natgas.config import Settings
+from natgas.release_calendar import ET, STANDARD_RELEASE_OFFSET
 
 DAYS_PER_STORAGE_WEEK = 7
+WEEK = pd.Timedelta(days=7)
+YEAR = pd.Timedelta(days=364)  # same storage week last year (keeps the Friday)
+WEATHER_REGIONS = {
+    "Lower 48": "l48", "East": "east", "Midwest": "midwest",
+    "Mountain": "mountain", "Pacific": "pacific", "South Central": "south_central",
+}
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -98,54 +113,171 @@ def storage_change_latest_vintage(storage_weekly: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# stubs (next phase)
+# target
 # ---------------------------------------------------------------------------
-def build_target(revisions: pd.DataFrame, history: pd.DataFrame, region: str = "Lower 48") -> pd.DataFrame:
-    """The modeling target: the weekly storage change *as first reported*.
+def build_target(consensus_weekly: pd.DataFrame) -> pd.DataFrame:
+    """The modeling target: the L48 weekly change as printed on release day (Bloomberg ``actual``).
 
-    Plan:
-      level_first(t)  = original_bcf from eia_wngsr_revisions where listed,
-                        else the latest value (weeks never revised)
-      target(t)       = level_first(t) - level_first(t-1)
-    ``level_first(t-1)`` approximates "the prior level as known at release t".
-    When EIA announces a revision *in* release t, it also publishes an
-    "implied flow" that excludes the revision; that implied flow is what
-    consensus is compared against. Those weeks should be flagged
-    (``explanation`` is non-null) and checked by hand.
-
-    Returns week_ending, release_at, target_bcf, level_first_bcf, is_revision_week.
+    Returns week_ending, release_at, target_bcf. The ``consensus`` and
+    ``surprise`` columns are dropped here on purpose so they cannot reach
+    the feature table.
     """
-    raise NotImplementedError("features.build_target: next phase (see docstring for the plan)")
+    return (
+        consensus_weekly[["week_ending", "release_at", "actual"]]
+        .rename(columns={"actual": "target_bcf"})
+        .sort_values("release_at")
+        .reset_index(drop=True)
+    )
+
+
+def storage_levels_first_reported(revisions: pd.DataFrame, history: pd.DataFrame, region: str = "Lower 48") -> pd.DataFrame:
+    """Weekly working-gas level as first reported: week_ending, level_bcf.
+
+    From 2015-06 EIA's revisions file has the original print of every week;
+    before that only today's (possibly revised) level exists. Pre-2015
+    revisions were a few Bcf on a ~2,000-4,000 Bcf level, so the error is
+    small, but it is a known imperfection of the pre-2015 level features.
+    """
+    first = revisions.loc[revisions["region"] == region, ["week_ending", "original_bcf"]]
+    first = first.rename(columns={"original_bcf": "level_bcf"})
+    rest = history.loc[(history["region"] == region) & ~history["week_ending"].isin(first["week_ending"]),
+                       ["week_ending", "working_gas_bcf"]].rename(columns={"working_gas_bcf": "level_bcf"})
+    return pd.concat([rest, first]).sort_values("week_ending").reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# feature table
+# ---------------------------------------------------------------------------
+def _release_lookup(target: pd.DataFrame, weeks: pd.Series) -> pd.Series:
+    """release_at for each storage week: from the target table, else the standard Thursday 10:30."""
+    known = target.set_index("week_ending")["release_at"]
+    standard = (pd.to_datetime(weeks) + STANDARD_RELEASE_OFFSET).dt.tz_localize(ET)
+    return weeks.map(known).fillna(standard)
+
+
+def _mask_unavailable(df: pd.DataFrame, cols: list[str], avail_col: str) -> pd.DataFrame:
+    """Blank a feature where its source was not published strictly before this release.
+
+    Example: on 2023-11-16 EIA published two weeks at once, so the week ending
+    11-10 cannot use the week ending 11-03 as "last week's" number.
+    """
+    late = df[avail_col].notna() & (df[avail_col] >= df["release_at"])
+    if late.any():
+        log.info("features: %d row(s) of %s not yet published at release; set to NaN", int(late.sum()), avail_col)
+        df.loc[late, [*cols, avail_col]] = np.nan
+    return df
+
+
+def _weather_wide(daily_dd: pd.DataFrame) -> pd.DataFrame:
+    """Report-week HDD/CDD per region, one row per week, plus weather_available_at."""
+    wk = weekly_degree_days(daily_dd)
+    wk = wk[wk["region"].isin(WEATHER_REGIONS)]
+    wide = wk.pivot(index="week_ending", columns="region", values=["hdd", "cdd"])
+    wide.columns = [f"{v}_{WEATHER_REGIONS[r]}" for v, r in wide.columns]
+    wide["weather_available_at"] = wk.groupby("week_ending")["available_at"].max()
+    wide = wide.reset_index()
+    ly = wide.set_index("week_ending")[["hdd_l48", "cdd_l48"]]
+    for c in ("hdd_l48", "cdd_l48"):
+        wide[f"{c}_yoy"] = wide[c] - wide["week_ending"].sub(YEAR).map(ly[c]).values
+    return wide
+
+
+def _monthly_with_yoy(df: pd.DataFrame, col: str) -> pd.DataFrame:
+    """available_at, value, and its change vs the same month a year earlier (both published by available_at)."""
+    m = df[["month", col, "available_at"]].sort_values("month")
+    prior = m.set_index("month")[col]
+    m[f"{col}_yoy"] = m[col] - (m["month"] - pd.DateOffset(years=1)).map(prior).values
+    return m.drop(columns="month")
+
+
+def assemble_features(
+    target: pd.DataFrame,
+    daily_dd: pd.DataFrame,
+    levels: pd.DataFrame,
+    production: pd.DataFrame,
+    lng: pd.DataFrame,
+    sample_start: str | None = None,
+) -> pd.DataFrame:
+    """Pure builder: one row per report week with target_bcf and point-in-time features.
+
+    Every feature group carries a ``*_available_at`` column, and the table is
+    checked with ``pit.assert_no_lookahead`` before it is returned.
+
+      weather   report-week HDD/CDD per region, L48 change vs same week last year
+      storage   last week's printed change; same week last year's printed change;
+                last week's first-reported level vs last year and vs 5-year average
+      supply    latest *published* dry production and LNG exports (Bcf/d) and YoY change
+      calendar  week of year as sin/cos
+    """
+    t = target.copy()
+    if sample_start is not None:
+        full = t
+        t = t[t["week_ending"] >= pd.Timestamp(sample_start)].copy()
+    else:
+        full = t
+    rel = full.set_index("week_ending")["release_at"]
+
+    # weather (the report week is over before release, so its observed weather is fair game)
+    t = t.merge(_weather_wide(daily_dd), on="week_ending", how="left")
+
+    # storage state from earlier prints
+    y = full.set_index("week_ending")["target_bcf"]
+    for name, lag in (("prev_change", WEEK), ("ly_change", YEAR)):
+        src = t["week_ending"] - lag
+        t[f"{name}_bcf"] = src.map(y).values
+        t[f"{name}_available_at"] = src.map(rel)
+        t = _mask_unavailable(t, [f"{name}_bcf"], f"{name}_available_at")
+
+    lv = levels.set_index("week_ending")["level_bcf"]
+    prev = t["week_ending"] - WEEK
+    t["level_prev_bcf"] = prev.map(lv).values
+    t["level_prev_vs_ly_bcf"] = t["level_prev_bcf"] - (prev - YEAR).map(lv).values
+    five = pd.concat([(prev - k * YEAR).map(lv) for k in range(1, 6)], axis=1)
+    avg_5y = five.mean(axis=1).where(five.count(axis=1) >= 3)  # at least 3 of the 5 prior years
+    t["level_prev_vs_5y_bcf"] = t["level_prev_bcf"] - avg_5y
+    t["level_available_at"] = _release_lookup(full, prev)
+    t = _mask_unavailable(t, ["level_prev_bcf", "level_prev_vs_ly_bcf", "level_prev_vs_5y_bcf"], "level_available_at")
+
+    # supply: latest month published strictly before release (monthly data lags ~2-3 months)
+    for prefix, df, col in (("prod_", production, "dry_production_bcfd"), ("lng_", lng, "lng_exports_bcfd")):
+        t = pit.asof_before(t, _monthly_with_yoy(df, col), prefix=prefix)
+
+    # calendar
+    doy = t["week_ending"].dt.dayofyear
+    t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
+    t["woy_cos"] = np.cos(2 * np.pi * doy / 365.25)
+
+    t = t.sort_values("release_at").reset_index(drop=True)
+    pit.assert_no_lookahead(t, [c for c in t.columns if c.endswith("available_at")], "release_at", context="feature table")
+    pit.assert_no_target_leak(feature_columns(t))
+    return t
+
+
+def feature_columns(table: pd.DataFrame) -> list[str]:
+    """Model inputs: everything except keys, the target, and the audit timestamps."""
+    skip = {"week_ending", "release_at", "target_bcf"}
+    return [c for c in table.columns if c not in skip and not c.endswith("available_at")]
 
 
 def build_feature_table(settings: Settings) -> pd.DataFrame:
-    """One row per report week: the target plus every feature, all as-of ``release_at``.
-
-    Planned features:
-      weather (report week, Sat-Fri):   hdd/cdd for Lower 48 and each EIA region;
-                                        deviation vs the same week last year
-      supply (monthly, pub-lagged):     latest published dry production and LNG
-                                        exports (Bcf/d) and their year-over-year change
-      storage state (prior reports):    last week's first-reported change; last
-                                        week's level vs its 5-year average
-      calendar:                         week-of-year (sin/cos), holiday-week flag
-
-    Must end with:
-        pit.assert_no_lookahead(table, [every *_available_at column], "release_at")
-    and write data/processed/features_weekly.parquet.
-    """
-    raise NotImplementedError("features.build_feature_table: next phase")
-
-
-def add_surprise(targets: pd.DataFrame, consensus: pd.DataFrame, naive: pd.DataFrame) -> pd.DataFrame:
-    """surprise = actual - expected, where expected = consensus if available, else the seasonal naive forecast.
-
-    Keeps an ``expectation_source`` column ("consensus" or "naive") so the
-    price backtest can be run on consensus-only weeks too. Consensus must be
-    the pre-release survey (collected_at < release_at); the loader in
-    ``ingest.manual`` enforces that.
-    """
-    raise NotImplementedError("features.add_surprise: next phase")
+    """Read the processed tables, assemble, and write data/processed/features_weekly.parquet."""
+    d = settings.processed_dir
+    target = build_target(pd.read_parquet(d / "consensus_weekly.parquet"))
+    levels = storage_levels_first_reported(
+        pd.read_parquet(d / "eia_wngsr_revisions.parquet"), pd.read_parquet(d / "eia_wngsr_history.parquet")
+    )
+    table = assemble_features(
+        target,
+        pd.read_parquet(d / "noaa_degree_days_daily.parquet"),
+        levels,
+        pd.read_parquet(d / "eia_dry_production_monthly.parquet"),
+        pd.read_parquet(d / "eia_lng_exports_monthly.parquet"),
+        sample_start=settings.model_sample_start,
+    )
+    table.to_parquet(d / "features_weekly.parquet", index=False)
+    log.info("wrote features_weekly.parquet (%d rows, %d features, %s to %s)", len(table),
+             len(feature_columns(table)), table["week_ending"].min().date(), table["week_ending"].max().date())
+    return table
 
 
 def run(settings: Settings) -> pd.DataFrame:
