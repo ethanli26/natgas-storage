@@ -7,6 +7,7 @@ numpy==2.5.3
 pyarrow==25.0.1        # parquet read/write for data/processed/
 requests==2.34.2       # all HTTP calls (EIA API, NOAA, EIA .xls files)
 xlrd==2.0.2            # reads EIA's legacy .xls storage history / revisions files
+openpyxl==3.1.5        # reads the Bloomberg consensus export (data/raw/manual/eia_consensus.xlsx)
 
 # --- modeling + evaluation ---
 xgboost==3.4.1         # gradient boosting model (macOS needs `brew install libomp`)

@@ -61,3 +61,24 @@ def test_noaa_year_chunks():
         ("2025-06-01", "2025-12-31", "2025"),
         ("2026-01-01", "2026-03-15", "2026"),
     ]
+
+
+def test_consensus_uses_date_not_period_and_drops_blanks():
+    from natgas.ingest.manual import tidy_consensus
+
+    raw = pd.DataFrame(
+        {
+            "Date": pd.to_datetime(["2002-05-09", "2023-11-16", "2023-11-16", "2026-10-01"]),
+            "Time": ["10:30:00", "10:30:00", "10:30:00", "10:30:00"],
+            "Period": pd.to_datetime(["2026-05-03", "2026-11-03", "2026-11-10", "2026-09-25"]),  # misparsed year
+            "Srv Med": ["--", -7, 42, 50],
+            "Actual": [39, -6, 60, "--"],
+        }
+    )
+    out = tidy_consensus(raw)
+    assert list(out.columns) == ["date", "week_ending", "release_at", "consensus", "actual", "surprise"]
+    assert len(out) == 2  # no-survey row and future row dropped
+    # two reports on one day -> consecutive storage weeks, earlier row first
+    assert out["week_ending"].dt.strftime("%Y-%m-%d").tolist() == ["2023-11-03", "2023-11-10"]
+    assert out["surprise"].tolist() == [1.0, 18.0]
+    assert str(out["release_at"].iloc[0]) == "2023-11-16 10:30:00-05:00"
