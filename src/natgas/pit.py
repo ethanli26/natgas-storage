@@ -14,6 +14,12 @@ How it's enforced:
   3. ``assert_no_lookahead`` re-checks the finished table. If any row
      slipped through, the pipeline stops instead of quietly training on
      the future.
+  4. ``assert_no_target_leak`` rejects feature columns that are the target
+     or the consensus benchmark (the main model is blind to consensus).
+
+Walk-forward validation (``model.walk_forward_splits``) is a separate,
+second safeguard: even with clean features, a model trained on weeks
+released after the test week would be scored on a future it has seen.
 
 Both are tiny on purpose. The subtle part is getting ``available_at``
 right at ingest, and the tests in tests/test_pit.py check that too.
@@ -82,3 +88,23 @@ def asof_before(
         allow_exact_matches=False,
     )
     return out
+
+
+# The answer itself (known only AT release) may never be an input. Earlier weeks' prints may,
+# since assert_no_lookahead checks when they were published.
+TARGET_COLUMNS = ("target_bcf", "actual")
+# The benchmark the model is scored against: nothing built from it may be an input.
+BENCHMARK_MARKERS = ("consensus", "surprise")
+
+
+def assert_no_target_leak(feature_cols: list[str]) -> None:
+    """Fail if a feature column is the target, or is the consensus or derived from it (by name).
+
+    Complements ``assert_no_lookahead``: that one checks *when* each input was
+    known; this one checks *what* the model is allowed to see at all. The main
+    model is blind to consensus by design, so it can be scored against it.
+    """
+    bad = [c for c in feature_cols
+           if c.lower() in TARGET_COLUMNS or any(m in c.lower() for m in BENCHMARK_MARKERS)]
+    if bad:
+        raise LookaheadError(f"feature columns include the target or the benchmark: {bad}")
