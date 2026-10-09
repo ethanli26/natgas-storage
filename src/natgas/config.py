@@ -34,6 +34,9 @@ class Settings:
     stations_file: Path
     base_temp_f: float
     weather_lag_days: int
+    # pipelines
+    storage_points_file: Path
+    pipelines_start_date: str
     # data locations and caching
     start_date: str
     raw_dir: Path
@@ -87,6 +90,8 @@ def load_settings(config_path: str | Path | None = None, root: Path = REPO_ROOT)
         stations_file=p(cfg["noaa"]["stations_file"]),
         base_temp_f=float(cfg["noaa"]["base_temp_f"]),
         weather_lag_days=int(cfg["noaa"]["availability_lag_days"]),
+        storage_points_file=p(cfg["pipelines"]["storage_points_file"]),
+        pipelines_start_date=cfg["pipelines"]["start_date"],
         start_date=cfg["data"]["start_date"],
         raw_dir=p(cfg["data"]["raw_dir"]),
         processed_dir=p(cfg["data"]["processed_dir"]),

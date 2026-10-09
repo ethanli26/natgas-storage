@@ -1,6 +1,6 @@
 """Command-line entry point. Data flows one way: ingest -> features -> model -> backtest -> brief.
 
-    python -m natgas.pipeline ingest [--source eia|noaa|manual|all] [--refresh]
+    python -m natgas.pipeline ingest [--source eia|noaa|manual|pipelines|all] [--refresh]
     python -m natgas.pipeline features
     python -m natgas.pipeline model
     python -m natgas.pipeline backtest
@@ -20,7 +20,7 @@ import sys
 
 from natgas import backtest, features, model, output
 from natgas.config import load_settings
-from natgas.ingest import eia, manual, noaa
+from natgas.ingest import eia, manual, noaa, pipelines
 
 STAGES = ["ingest", "features", "model", "backtest", "brief"]
 log = logging.getLogger("natgas.pipeline")
@@ -31,6 +31,8 @@ def run_ingest(settings, source: str = "all", refresh: bool = False) -> None:
         noaa.ingest_weather(settings, refresh=refresh)
     if source in ("eia", "all"):
         eia.ingest_all(settings, refresh=refresh)
+    if source in ("pipelines", "all"):
+        pipelines.ingest_pipelines(settings, refresh=refresh)
     if source in ("manual", "all"):
         df = manual.ingest_consensus(settings)
         log.info("wrote consensus_weekly.parquet (%d rows)", len(df))
@@ -39,7 +41,7 @@ def run_ingest(settings, source: str = "all", refresh: bool = False) -> None:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m natgas.pipeline", description=__doc__.split("\n")[0])
     parser.add_argument("stage", choices=[*STAGES, "all"])
-    parser.add_argument("--source", choices=["eia", "noaa", "manual", "all"], default="all", help="ingest only")
+    parser.add_argument("--source", choices=["eia", "noaa", "manual", "pipelines", "all"], default="all", help="ingest only")
     parser.add_argument("--refresh", action="store_true", help="ignore cached raw downloads")
     parser.add_argument("--config", default=None, help="path to a config .toml (default config/config.toml)")
     args = parser.parse_args(argv)

@@ -40,6 +40,11 @@ reports_dir = "reports"
 recent_window_days = 45
 cache_max_age_hours = 12
 
+[pipelines]
+# Public pipeline postings (scheduled flows at storage meter points), see ingest/pipelines.py.
+storage_points_file = "config/storage_points.csv"
+start_date = "2015-01-01"    # Transco keeps POST-cycle history back to at least 2015
+
 [calendar]
 # Holiday exceptions to the standard Thursday 10:30 ET release, transcribed
 # from EIA's published schedule (see the file header for sources).

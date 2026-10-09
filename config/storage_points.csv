@@ -1,0 +1,19 @@
+# Pipeline meter points that move gas into or out of storage, read by ingest/pipelines.py.
+# direction: +1 = gas leaves the pipeline into storage (injection), -1 = storage into pipeline (withdrawal).
+# Keyed by (pipeline, loc, loc_qti, flow_ind) exactly as the pipeline posts them.
+# Transco: found 2026-10-08 by name ("STG", "STORAGE", "ENSTOR") in the public OAC report.
+#   MLQ points: Del (flow D) = delivery to storage, Rec (flow R) = receipt from storage.
+#   Washington Storage is Transco's own field and posts injections (SIQ) and withdrawals (SWQ) directly.
+pipeline,loc,loc_qti,flow_ind,direction,loc_name,eia_region
+transco,9004562,MLQ,D,1,BAY GAS STG Del,South Central
+transco,9004562,MLQ,R,-1,BAY GAS STG Rec,South Central
+transco,9004104,MLQ,D,1,BOBCAT STG I/C Del,South Central
+transco,9004104,MLQ,R,-1,BOBCAT STG I/C Rec,South Central
+transco,9005942,MLQ,D,1,MS HUB STG Del,South Central
+transco,9005942,MLQ,R,-1,MS HUB STG Rec,South Central
+transco,9003442,MLQ,D,1,PINE PRAIRIE STG Del,South Central
+transco,9003442,MLQ,R,-1,PINE PRAIRIE STG Rec,South Central
+transco,1004190,MLQ,D,1,KATY-ENSTOR Del,South Central
+transco,1004190,MLQ,R,-1,KATY-ENSTOR Rec,South Central
+transco,1002687,SIQ,SI,1,WASHINGTON STORAGE injection,South Central
+transco,1002687,SWQ,SW,-1,WASHINGTON STORAGE withdrawal,South Central
