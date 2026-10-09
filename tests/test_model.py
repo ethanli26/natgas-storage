@@ -107,3 +107,17 @@ def test_two_weeks_released_at_once_do_not_see_each_other():
     t = assemble_features(target, *rest).set_index("week_ending")
     wk = target.loc[51, "week_ending"]
     assert np.isnan(t.loc[wk, "prev_change_bcf"]) and np.isnan(t.loc[wk, "level_prev_bcf"])
+
+
+def test_pipeline_flow_week_with_a_late_posting_is_blank():
+    from natgas.features import weekly_pipeline_flows
+
+    rel = pd.DataFrame({"week_ending": pd.to_datetime(["2026-01-09", "2026-01-16"]),
+                        "release_at": pd.to_datetime(["2026-01-15 10:30", "2026-01-22 10:30"]).tz_localize(ET)})
+    days = pd.date_range("2026-01-02", "2026-01-15", freq="D")  # gas days Fri 1/2 .. Thu 1/15 = two storage weeks
+    flows = pd.DataFrame({"gas_day": days, "eia_region": "South Central", "net_injection_bcf": 1.0,
+                          "available_at": (days + pd.Timedelta(days=1, hours=11)).tz_localize(ET)})
+    flows.loc[flows["gas_day"] == "2026-01-12", "available_at"] = pd.Timestamp("2026-03-01", tz=ET)  # re-posted late
+    wk = weekly_pipeline_flows(flows, rel).set_index("week_ending")
+    assert wk.loc["2026-01-09", "flow_south_central_bcf"] == 7.0  # Fri 1/2 .. Thu 1/8, all on time
+    assert "2026-01-16" not in wk.index                            # contains the late day -> no value

@@ -194,6 +194,30 @@ def _monthly_with_yoy(df: pd.DataFrame, col: str) -> pd.DataFrame:
     return m.drop(columns="month")
 
 
+def weekly_pipeline_flows(flows: pd.DataFrame, releases: pd.DataFrame) -> pd.DataFrame:
+    """Net storage injection seen in pipeline postings, summed over each storage week, per EIA region.
+
+    ``flows`` is ingest's pipeline_storage_daily table; ``releases`` has
+    week_ending, release_at. STRICT point-in-time rule: a week gets a value
+    only if all 7 of its gas days were posted strictly before that week's
+    release. A week with any late (re-posted) day is NaN rather than built
+    from data analysts could not have seen.
+
+    Returns week_ending, flow_<region>_bcf columns, flow_available_at.
+    """
+    f = flows.assign(week_ending=storage_week_ending(flows["gas_day"])).merge(releases, on="week_ending")
+    on_time = f.groupby(["week_ending", "gas_day"])[["available_at", "release_at"]].apply(
+        lambda g: bool((g["available_at"] < g["release_at"]).all())).rename("on_time").reset_index()
+    good_weeks = on_time.groupby("week_ending")["on_time"].agg(["sum", "count"])
+    good_weeks = good_weeks.index[(good_weeks["sum"] == DAYS_PER_STORAGE_WEEK) & (good_weeks["count"] == DAYS_PER_STORAGE_WEEK)]
+    f = f[f["week_ending"].isin(good_weeks)]
+    slug = {r: s for r, s in WEATHER_REGIONS.items() if r != "Lower 48"}
+    wide = f.pivot_table(index="week_ending", columns="eia_region", values="net_injection_bcf", aggfunc="sum")
+    wide.columns = [f"flow_{slug[c]}_bcf" for c in wide.columns]
+    wide["flow_available_at"] = f.groupby("week_ending")["available_at"].max()
+    return wide.reset_index()
+
+
 def assemble_features(
     target: pd.DataFrame,
     daily_dd: pd.DataFrame,
@@ -201,6 +225,7 @@ def assemble_features(
     production: pd.DataFrame,
     lng: pd.DataFrame,
     sample_start: str | None = None,
+    pipeline_flows: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Pure builder: one row per report week with target_bcf and point-in-time features.
 
@@ -211,6 +236,7 @@ def assemble_features(
       storage   last week's printed change; same week last year's printed change;
                 last week's first-reported level vs last year and vs 5-year average
       supply    latest *published* dry production and LNG exports (Bcf/d) and YoY change
+      flows     (optional) net storage injection in public pipeline postings, per EIA region
       calendar  week of year as sin/cos
     """
     t = target.copy()
@@ -246,6 +272,10 @@ def assemble_features(
     for prefix, df, col in (("prod_", production, "dry_production_bcfd"), ("lng_", lng, "lng_exports_bcfd")):
         t = pit.asof_before(t, _monthly_with_yoy(df, col), prefix=prefix)
 
+    # pipeline flows into/out of storage (only weeks fully posted before release)
+    if pipeline_flows is not None and len(pipeline_flows):
+        t = t.merge(weekly_pipeline_flows(pipeline_flows, full[["week_ending", "release_at"]]), on="week_ending", how="left")
+
     # calendar
     doy = t["week_ending"].dt.dayofyear
     t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
@@ -277,6 +307,7 @@ def build_feature_table(settings: Settings) -> pd.DataFrame:
         pd.read_parquet(d / "eia_dry_production_monthly.parquet"),
         pd.read_parquet(d / "eia_lng_exports_monthly.parquet"),
         sample_start=settings.model_sample_start,
+        pipeline_flows=pd.read_parquet(flows_path) if (flows_path := d / "pipeline_storage_daily.parquet").exists() else None,
     )
     table.to_parquet(d / "features_weekly.parquet", index=False)
     log.info("wrote features_weekly.parquet (%d rows, %d features, %s to %s)", len(table),
