@@ -49,9 +49,9 @@ def test_failed_quality_flag_is_dropped(tmp_path):
     assert out.loc[0, "tmax_f"] == 40 and pd.isna(out.loc[0, "tmin_f"])
 
 
-def test_storage_week_runs_saturday_through_friday():
-    d = pd.Series(pd.to_datetime(["2026-09-05", "2026-09-10", "2026-09-11", "2026-09-12"]))  # Sat, Thu, Fri, Sat
-    assert list(storage_week_ending(d).dt.strftime("%Y-%m-%d")) == ["2026-09-11"] * 3 + ["2026-09-18"]
+def test_storage_week_is_gas_days_friday_through_thursday():
+    d = pd.Series(pd.to_datetime(["2026-09-04", "2026-09-10", "2026-09-11", "2026-09-17"]))  # Fri, Thu, Fri, Thu
+    assert list(storage_week_ending(d).dt.strftime("%Y-%m-%d")) == ["2026-09-11"] * 2 + ["2026-09-18"] * 2
 
 
 def _daily(start, n, region="Lower 48"):
@@ -63,9 +63,9 @@ def _daily(start, n, region="Lower 48"):
 
 
 def test_weekly_sum_and_partial_week_is_nan():
-    wk = weekly_degree_days(_daily("2026-09-05", 10)).set_index("week_ending")  # Sat 9/5 .. Mon 9/14
+    wk = weekly_degree_days(_daily("2026-09-04", 10)).set_index("week_ending")  # Fri 9/4 .. Sun 9/13
     full, partial = wk.loc[pd.Timestamp("2026-09-11")], wk.loc[pd.Timestamp("2026-09-18")]
     assert full.hdd == 70 and full.n_days == 7
     assert pd.isna(partial.hdd) and partial.n_days == 3
-    # the week is known once its LAST day (Fri 9/11) is available: 9/14
-    assert full.available_at == pd.Timestamp("2026-09-14", tz="America/New_York")
+    # the week is known once its LAST gas day (Thu 9/10) is available: 9/13
+    assert full.available_at == pd.Timestamp("2026-09-13", tz="America/New_York")

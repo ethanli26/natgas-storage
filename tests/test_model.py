@@ -98,7 +98,7 @@ def test_feature_table_is_point_in_time_and_blind_to_consensus():
 
 def test_feature_table_refuses_weather_published_after_release():
     with pytest.raises(LookaheadError):
-        assemble_features(*_feature_inputs(weather_lag_days=7))  # Friday's data lands after Thursday's release
+        assemble_features(*_feature_inputs(weather_lag_days=8))  # the week's last gas day (Thu) lands after the next Thu release
 
 
 def test_two_weeks_released_at_once_do_not_see_each_other():

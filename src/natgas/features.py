@@ -60,17 +60,21 @@ log = logging.getLogger(__name__)
 # implemented
 # ---------------------------------------------------------------------------
 def storage_week_ending(dates: pd.Series) -> pd.Series:
-    """Map each calendar date to its EIA storage week, labelled by that week's Friday.
+    """Map each gas day to its EIA storage week, labelled by the Friday the week ends on.
 
-    EIA storage weeks run Saturday through Friday: Sat -> the following Friday,
-    Fri -> itself.
+    EIA measures working gas "as of 9:00 a.m. Central ... Friday"
+    (https://ir.eia.gov/ngs/methodology.html), and a gas day runs 9 a.m. to
+    9 a.m. Central. So the week ending Friday F holds gas days Fri F-7 .. Thu F-1:
+    Fri -> the *next* Friday, Sat..Thu -> the coming Friday. (Until 2026-10 this
+    used Sat..Fri calendar days; Fri-Thu fit storage changes better and matches
+    EIA's cutoff.)
     """
-    d = pd.to_datetime(dates)
+    d = pd.to_datetime(dates) + pd.Timedelta(days=1)  # shift so Friday rolls into the next week
     return d + pd.to_timedelta((4 - d.dt.weekday) % 7, unit="D")
 
 
 def weekly_degree_days(daily_dd: pd.DataFrame) -> pd.DataFrame:
-    """Sum daily population-weighted HDD/CDD into storage weeks (Sat-Fri), per region.
+    """Sum daily population-weighted HDD/CDD into storage weeks (gas days Fri-Thu), per region.
 
     Returns week_ending, region, hdd, cdd, tavg_f (mean), n_days,
     min_weight_coverage, available_at. ``available_at`` is the latest
