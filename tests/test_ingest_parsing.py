@@ -76,7 +76,8 @@ def test_consensus_uses_date_not_period_and_drops_blanks():
         }
     )
     out = tidy_consensus(raw)
-    assert list(out.columns) == ["date", "week_ending", "release_at", "consensus", "actual", "surprise"]
+    assert list(out.columns) == ["date", "week_ending", "release_at", "consensus", "actual", "surprise",
+                                 "survey_avg", "survey_high", "survey_low", "survey_n"]
     assert len(out) == 2  # no-survey row and future row dropped
     # two reports on one day -> consecutive storage weeks, earlier row first
     assert out["week_ending"].dt.strftime("%Y-%m-%d").tolist() == ["2023-11-03", "2023-11-10"]

@@ -39,6 +39,8 @@ from natgas.config import Settings
 from natgas.release_calendar import ET, week_ending_for_release
 
 CONSENSUS_XLSX = "eia_consensus.xlsx"
+SURVEY_COLUMNS = {"Srv Avg": "survey_avg", "Srv High": "survey_high", "Srv Low": "survey_low", "Srv Num": "survey_n"}
+CONSENSUS_COLUMNS = ["date", "week_ending", "release_at", "consensus", "actual", "surprise", *SURVEY_COLUMNS.values()]
 log = logging.getLogger(__name__)
 
 
@@ -47,7 +49,8 @@ def manual_dir(settings: Settings) -> Path:
 
 
 def tidy_consensus(raw: pd.DataFrame) -> pd.DataFrame:
-    """Bloomberg export -> one row per report: date, week_ending, release_at, consensus, actual, surprise.
+    """Bloomberg export -> one row per report: date, week_ending, release_at, consensus, actual, surprise,
+    plus the survey's spread (survey_avg, survey_high, survey_low, survey_n).
 
     Keeps only rows with both a survey median and an actual (drops the
     pre-2003 no-survey rows, future releases, and two 2006-07 rows with a
@@ -57,9 +60,10 @@ def tidy_consensus(raw: pd.DataFrame) -> pd.DataFrame:
     published two weeks on one day (2023-11-16, after a delayed release), the
     earlier row is the earlier week.
 
-    POINT-IN-TIME: ``consensus`` is known before ``release_at``; ``actual``
-    and ``surprise`` become known AT ``release_at``. They are the target and
-    the scoring column, never features.
+    POINT-IN-TIME: ``consensus`` and the ``survey_*`` columns are known before
+    ``release_at``; ``actual`` and ``surprise`` become known AT ``release_at``.
+    They are the target and the scoring column, never features. The survey
+    columns are benchmark data too: the main model stays blind to them.
     """
     num = lambda c: pd.to_numeric(raw[c].replace("--", pd.NA), errors="coerce")  # noqa: E731
     df = pd.DataFrame(
@@ -68,6 +72,7 @@ def tidy_consensus(raw: pd.DataFrame) -> pd.DataFrame:
             "time": raw["Time"].astype(str),
             "consensus": num("Srv Med"),
             "actual": num("Actual"),
+            **{name: (num(col) if col in raw else float("nan")) for col, name in SURVEY_COLUMNS.items()},
         }
     ).dropna(subset=["consensus", "actual"])
 
@@ -79,8 +84,7 @@ def tidy_consensus(raw: pd.DataFrame) -> pd.DataFrame:
 
     df["release_at"] = (df["date"] + pd.to_timedelta(df["time"])).dt.tz_localize(ET)
     df["surprise"] = df["actual"] - df["consensus"]
-    cols = ["date", "week_ending", "release_at", "consensus", "actual", "surprise"]
-    return df[cols].sort_values("date").reset_index(drop=True)
+    return df[CONSENSUS_COLUMNS].sort_values("date").reset_index(drop=True)
 
 
 def load_consensus(settings: Settings) -> pd.DataFrame:
@@ -89,7 +93,7 @@ def load_consensus(settings: Settings) -> pd.DataFrame:
     if not path.exists():
         log.warning("%s not found. The target and the consensus benchmark come from it: export it from "
                     "Bloomberg and place it in data/raw/manual/ (see README, 'Consensus data')", path)
-        return pd.DataFrame(columns=["date", "week_ending", "release_at", "consensus", "actual", "surprise"])
+        return pd.DataFrame(columns=CONSENSUS_COLUMNS)
     return tidy_consensus(pd.read_excel(path))
 
 

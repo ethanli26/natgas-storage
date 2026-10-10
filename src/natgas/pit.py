@@ -94,7 +94,7 @@ def asof_before(
 # since assert_no_lookahead checks when they were published.
 TARGET_COLUMNS = ("target_bcf", "actual")
 # The benchmark the model is scored against: nothing built from it may be an input.
-BENCHMARK_MARKERS = ("consensus", "surprise")
+BENCHMARK_MARKERS = ("consensus", "surprise", "survey")
 
 
 def assert_no_target_leak(feature_cols: list[str]) -> None:

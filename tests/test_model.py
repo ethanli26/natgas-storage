@@ -63,7 +63,7 @@ def test_naive_trend_ignores_later_and_simultaneous_reports():
 
 
 # ---- safeguard 1: point-in-time features ----------------------------------
-@pytest.mark.parametrize("col", ["target_bcf", "consensus", "consensus_lag1", "surprise_ma4", "actual"])
+@pytest.mark.parametrize("col", ["target_bcf", "consensus", "consensus_lag1", "surprise_ma4", "actual", "survey_avg"])
 def test_target_and_consensus_are_never_features(col):
     with pytest.raises(LookaheadError):
         assert_no_target_leak(["hdd_l48", col])

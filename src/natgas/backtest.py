@@ -109,18 +109,115 @@ def direction_vs_consensus(df: pd.DataFrame, model: str = "gbm") -> dict:
             "p_vs_coin": binomtest(hits, n, 0.5, alternative="greater").pvalue if n else float("nan")}
 
 
-def reaction_window(prices: pd.DataFrame, calendar: pd.DataFrame, series: str = "nymex_c1") -> pd.DataFrame:
-    """Per release: price just before the release and at the first close after it, plus the change.
+def front_month_expiries(start: str, end: str) -> pd.DatetimeIndex:
+    """Last trading day of each NYMEX Henry Hub contract: 3 business days before the delivery month.
 
-    Returns week_ending, release_at, series, px_before, px_after, reaction (px_after - px_before),
-    and a flag for windows that straddle a contract roll.
+    Uses US federal holidays as the business-day calendar, a close (not exact)
+    match to the exchange calendar. Only used to flag windows that may straddle
+    a roll, so an occasional one-day miss costs a dropped or kept week, not a bias.
     """
-    raise NotImplementedError("backtest.reaction_window: next phase")
+    from pandas.tseries.holiday import USFederalHolidayCalendar
+    from pandas.tseries.offsets import CustomBusinessDay
+
+    bday = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+    firsts = pd.date_range(pd.Timestamp(start) - pd.DateOffset(months=1), pd.Timestamp(end) + pd.DateOffset(months=2), freq="MS")
+    return pd.DatetimeIndex([f - 3 * bday for f in firsts])
 
 
-def price_reaction_regression(df: pd.DataFrame, surprise_col: str = "surprise_bcf", reaction_col: str = "reaction"):
-    """OLS of price reaction on surprise with HC3 errors (statsmodels). Returns the fitted results."""
-    raise NotImplementedError("backtest.price_reaction_regression: next phase")
+def reaction_window(prices: pd.DataFrame, calendar: pd.DataFrame, series: str = "nymex_c1",
+                    after_offset: int = 0) -> pd.DataFrame:
+    """Per release: price at the last close before the release day and at a close after the release.
+
+    ``after_offset=0`` uses the release-day close: right for futures, which
+    settle at 2:30 pm ET, after a 10:30 or noon release. Use 1 for Henry Hub
+    spot, which trades mostly before the release (the reaction shows next day).
+    Windows are built from ``release_at``, so holiday releases (Wed noon, Mon) are handled.
+
+    Returns week_ending, release_at, series, date_before, date_after, px_before,
+    px_after, reaction (px_after - px_before, $/MMBtu), reaction_pct (log return, %),
+    straddles_roll (the front-month contract changes inside the window).
+    """
+    px = prices.loc[prices["series"] == series].set_index("date")["price_usd_mmbtu"].sort_index()
+    days = px.index
+    rel_day = calendar["release_at"].dt.tz_localize(None).dt.normalize()
+    i_after = days.searchsorted(rel_day, side="left") + after_offset  # first trading day >= release day
+    i_before = days.searchsorted(rel_day, side="left") - 1           # last trading day < release day
+    ok = (i_before >= 0) & (i_after < len(days))
+    out = calendar.loc[ok, ["week_ending", "release_at"]].copy()
+    out["series"] = series
+    out["date_before"] = days[i_before[ok]]
+    out["date_after"] = days[i_after[ok]]
+    out = out[out["date_after"] - rel_day[ok] <= pd.Timedelta(days=4 + after_offset)]  # no data gap
+    out["px_before"] = out["date_before"].map(px).values
+    out["px_after"] = out["date_after"].map(px).values
+    out["reaction"] = out["px_after"] - out["px_before"]
+    out["reaction_pct"] = 100 * np.log(out["px_after"] / out["px_before"])
+    exp = front_month_expiries(str(days.min().date()), str(days.max().date())).values
+    out["straddles_roll"] = [bool(((exp >= b) & (exp < a)).any()) for b, a in zip(out["date_before"].values, out["date_after"].values)]
+    return out.reset_index(drop=True)
+
+
+def price_reaction_regression(df: pd.DataFrame, x_cols: list[str] | str = "surprise", reaction_col: str = "reaction_pct"):
+    """OLS of the price reaction on one or more regressors, HC3-robust errors. Returns statsmodels results."""
+    import statsmodels.api as sm
+
+    x_cols = [x_cols] if isinstance(x_cols, str) else list(x_cols)
+    d = df.dropna(subset=[*x_cols, reaction_col])
+    return sm.OLS(d[reaction_col], sm.add_constant(d[x_cols])).fit(cov_type="HC3")
+
+
+def price_reaction_report(prices: pd.DataFrame, consensus: pd.DataFrame) -> str:
+    """Markdown: does Henry Hub futures react to the surprise, and does the survey skew predict the move?
+
+    skew = survey average - survey median (positive: a few analysts guessed high).
+    Futures (NYMEX front month, EIA data) end 2024-04-05, so this covers 2009 to then.
+    Windows that straddle a contract roll are dropped.
+    """
+    from scipy.stats import binomtest
+
+    cal = consensus.assign(skew=consensus["survey_avg"] - consensus["consensus"])
+    w = reaction_window(prices, cal[["week_ending", "release_at"]], "nymex_c1")
+    n_roll = int(w["straddles_roll"].sum())
+    d = w[~w["straddles_roll"]].merge(cal[["week_ending", "surprise", "skew"]], on="week_ending")
+
+    rows = []
+    for label, sub in (("all", d), ("2009-2014", d[d["week_ending"] < "2015-01-01"]), ("2015-2024", d[d["week_ending"] >= "2015-01-01"])):
+        for xs in (["surprise"], ["skew"], ["surprise", "skew"]):
+            r = price_reaction_regression(sub, xs)
+            for x in xs:
+                rows.append({"period": label, "model": " + ".join(xs), "term": x, "n": int(r.nobs),
+                             "coef_pct_per_bcf": float(r.params[x]), "t": float(r.tvalues[x]),
+                             "p": float(r.pvalues[x]), "r2": float(r.rsquared)})
+    reg = pd.DataFrame(rows)
+    reg["p"] = reg["p"].map(lambda v: "<0.001" if v < 0.001 else f"{v:.3f}")
+    reg["coef_pct_per_bcf"] = reg["coef_pct_per_bcf"].map(lambda v: f"{v:+.3f}")
+    reg["r2"] = reg["r2"].map(lambda v: f"{v:.3f}")
+
+    # trading view: positive skew -> actual tends to land below the median -> less gas than expected -> price up
+    m = (d["skew"] != 0) & (d["reaction_pct"] != 0)
+    hits = int((np.sign(d.loc[m, "skew"]) == np.sign(d.loc[m, "reaction_pct"])).sum())
+    n = int(m.sum())
+    p_hit = binomtest(hits, n, 0.5).pvalue if n else float("nan")
+
+    return "\n".join([
+        "# Price reaction: Henry Hub futures vs the storage surprise",
+        "",
+        f"Window: NYMEX front-month settle the trading day before the release -> release-day settle "
+        f"(settles at 2:30 pm ET, after the release). {len(d)} releases "
+        f"({d['week_ending'].min().date()} to {d['week_ending'].max().date()}); {n_roll} windows that straddle a "
+        "contract roll dropped. EIA's futures series ends 2024-04-05.",
+        "",
+        "reaction_pct = 100 * log(after / before). surprise = actual - survey median (Bcf). "
+        "skew = survey average - survey median (Bcf). HC3-robust OLS.",
+        "Expected sign for surprise: negative (more gas than expected is bearish).",
+        "",
+        _fmt_table(reg), "",
+        "## Skew as a direction call",
+        "",
+        "Rule: positive skew -> expect price up (outlier-high guesses tend to be wrong, so less gas than the median).",
+        f"Right on {hits}/{n} = {hits / n:.1%} of releases (two-sided binomial p = {p_hit:.3f}).",
+        "",
+    ])
 
 
 def _fmt_table(df: pd.DataFrame) -> str:
@@ -181,10 +278,7 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
 
 
 def run(settings: Settings) -> None:
-    """Stage entry point: writes reports/backtest_accuracy.csv and reports/backtest_accuracy.md.
-
-    The price-reaction half (B) is still a stub and is skipped with a warning.
-    """
+    """Stage entry point: reports/backtest_accuracy.{csv,md} and reports/backtest_price_reaction.md."""
     d = settings.processed_dir
     forecasts = pd.read_parquet(d / "forecasts.parquet")
     consensus = pd.read_parquet(d / "consensus_weekly.parquet")
@@ -192,4 +286,7 @@ def run(settings: Settings) -> None:
     forecast_accuracy(forecasts, consensus).to_csv(settings.reports_dir / "backtest_accuracy.csv", index=False)
     (settings.reports_dir / "backtest_accuracy.md").write_text(accuracy_report(forecasts, consensus, settings))
     log.info("wrote reports/backtest_accuracy.csv and reports/backtest_accuracy.md")
-    log.warning("price-reaction backtest (part B) is not built yet; skipped")
+
+    prices = pd.read_parquet(d / "eia_henry_hub_daily.parquet")
+    (settings.reports_dir / "backtest_price_reaction.md").write_text(price_reaction_report(prices, consensus))
+    log.info("wrote reports/backtest_price_reaction.md")
