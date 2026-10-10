@@ -134,3 +134,22 @@ def test_power_burn_week_is_fri_to_thu_and_needs_all_days():
     assert wk.loc["2026-10-02", "power_burn_bcf"] == 35.0          # Fri 9/25 .. Thu 10/1
     assert wk.loc["2026-10-02", "power_burn_yoy_bcf"] == 0.0
     assert np.isnan(wk.loc["2026-10-09", "power_burn_bcf"])        # Fri 10/2 .. Thu 10/8 with 10/7 missing
+
+
+def test_steo_uses_the_latest_release_before_the_report_only():
+    from natgas.features import steo_features
+
+    def release(month, avail, prod):
+        months = pd.date_range("2025-01-01", "2026-12-01", freq="MS")
+        return pd.DataFrame({"release_month": pd.Timestamp(month), "month": months, "series": "dry_production",
+                             "value_bcfd": prod, "available_at": pd.Timestamp(avail, tz=ET)})
+    vint = pd.concat([release("2026-09-01", "2026-09-10", 100.0), release("2026-10-01", "2026-10-14", 110.0)])
+    t = pd.DataFrame({"week_ending": pd.to_datetime(["2026-10-09", "2026-10-16"]),
+                      "release_at": pd.to_datetime(["2026-10-15 10:30", "2026-10-22 10:30"]).tz_localize(ET)})
+    out = steo_features(t, vint).set_index("week_ending")
+    assert out.loc["2026-10-09", "steo_dry_production"] == 110.0  # Oct release (avail 10/14) beats the 10/15 report
+    assert out.loc["2026-10-09", "steo_dry_production_yoy"] == 0.0
+    late = vint.copy()
+    late.loc[late["release_month"] == "2026-10-01", "available_at"] = pd.Timestamp("2026-10-15 10:30", tz=ET)
+    out = steo_features(t, late).set_index("week_ending")
+    assert out.loc["2026-10-09", "steo_dry_production"] == 100.0  # published AT the release: not usable

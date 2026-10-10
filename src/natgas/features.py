@@ -258,6 +258,30 @@ def weekly_power_burn(power_daily: pd.DataFrame, region: str = "US48") -> pd.Dat
     return wk.drop(columns="n").reset_index()
 
 
+STEO_FEATURES = ["dry_production", "net_imports", "lng_exports", "power", "industrial", "rescomm", "net_withdrawals"]
+
+
+def steo_features(t: pd.DataFrame, vintages: pd.DataFrame) -> pd.DataFrame:
+    """EIA's Short-Term Energy Outlook as known before each release: value for the storage week's month
+    from the latest STEO published strictly before ``release_at``, plus the change vs the same month a
+    year earlier *in that same release*. Returns t plus steo_<series>, steo_<series>_yoy, steo_available_at.
+    """
+    v = vintages.copy()
+    rc = v[v["series"].isin(["residential", "commercial"])].groupby(
+        ["release_month", "month", "available_at"], as_index=False)["value_bcfd"].sum().assign(series="rescomm")
+    v = pd.concat([v, rc], ignore_index=True)
+    releases = v[["release_month", "available_at"]].drop_duplicates()
+    out = pit.asof_before(t, releases, prefix="steo_")
+    month = (out["week_ending"] - pd.Timedelta(days=3)).dt.to_period("M").dt.to_timestamp()  # mid-week's month
+    val = v.set_index(["release_month", "month", "series"])["value_bcfd"]
+    for s in STEO_FEATURES:
+        now = pd.MultiIndex.from_arrays([out["steo_release_month"], month, [s] * len(out)])
+        ago = pd.MultiIndex.from_arrays([out["steo_release_month"], month - pd.DateOffset(years=1), [s] * len(out)])
+        out[f"steo_{s}"] = val.reindex(now).values
+        out[f"steo_{s}_yoy"] = out[f"steo_{s}"] - val.reindex(ago).values
+    return out.drop(columns=["steo_release_month"])
+
+
 def assemble_features(
     target: pd.DataFrame,
     daily_dd: pd.DataFrame,
@@ -267,6 +291,7 @@ def assemble_features(
     sample_start: str | None = None,
     pipeline_flows: pd.DataFrame | None = None,
     power_daily: pd.DataFrame | None = None,
+    steo_vintages: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Pure builder: one row per report week with target_bcf and point-in-time features.
 
@@ -279,6 +304,7 @@ def assemble_features(
       supply    latest *published* dry production and LNG exports (Bcf/d) and YoY change
       flows     (optional) net storage injection in public pipeline postings, per EIA region
       power     (optional) gas burned for power (EIA-930), weekly total and change vs last year
+      steo      (optional) EIA's monthly supply/demand estimates (STEO), latest release before the report
       calendar  week of year as sin/cos
     """
     t = target.copy()
@@ -322,6 +348,10 @@ def assemble_features(
     if power_daily is not None and len(power_daily):
         t = t.merge(weekly_power_burn(power_daily), on="week_ending", how="left")
 
+    # EIA's own monthly supply/demand view (STEO vintages, 2010 on)
+    if steo_vintages is not None and len(steo_vintages):
+        t = steo_features(t, steo_vintages)
+
     # calendar
     doy = t["week_ending"].dt.dayofyear
     t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
@@ -358,6 +388,7 @@ def build_feature_table(settings: Settings) -> pd.DataFrame:
         sample_start=settings.model_sample_start,
         pipeline_flows=pd.read_parquet(flows_path) if (flows_path := d / "pipeline_storage_daily.parquet").exists() else None,
         power_daily=pd.read_parquet(power_path) if (power_path := d / "eia_power_gas_daily.parquet").exists() else None,
+        steo_vintages=pd.read_parquet(steo_path) if (steo_path := d / "eia_steo_vintages.parquet").exists() else None,
     )
     table.to_parquet(d / "features_weekly.parquet", index=False)
     log.info("wrote features_weekly.parquet (%d rows, %d features, %s to %s)", len(table),
