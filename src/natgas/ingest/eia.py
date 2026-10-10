@@ -76,7 +76,20 @@ DATASETS = {
     "henry_hub_daily": EIADataset(
         "henry_hub_daily", "natural-gas/pri/fut", "daily", {"series": ["RNGWHHD", "RNGC1", "RNGC2"]}
     ),
+    # EIA-930: electricity generated from natural gas, daily, Lower 48 total + the 13 EIA-930 regions.
+    # Days are Central-time days (closest to the 9 a.m. CT gas day). API history starts 2019-01-01.
+    "power_gas_gen_daily": EIADataset(
+        "power_gas_gen_daily", "electricity/rto/daily-fuel-type-data", "daily",
+        {"fueltype": ["NG"], "timezone": ["Central"],
+         "respondent": ["US48", "CAL", "CAR", "CENT", "FLA", "MIDA", "MIDW", "NE", "NW", "NY", "SE", "SW", "TEN", "TEX"]},
+    ),
 }
+
+# Gas burned per unit of gas-fired electricity. ~7.5 MMBtu/MWh is a typical fleet average; it only sets
+# the units (Bcf) of the power-burn feature: tree models are unaffected by a constant scale factor.
+GAS_HEAT_RATE_MMBTU_PER_MWH = 7.5
+MMBTU_PER_BCF = 1.037e6
+POWER_LAG_DAYS = 2  # EIA-930 daily totals appear the next day; 2 is conservative
 
 PRICE_SERIES = {"RNGWHHD": "hh_spot", "RNGC1": "nymex_c1", "RNGC2": "nymex_c2"}
 
@@ -317,6 +330,26 @@ def tidy_prices(records: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values(["series", "date"]).reset_index(drop=True)
 
 
+def tidy_power(records: pd.DataFrame) -> pd.DataFrame:
+    """EIA-930 daily gas-fired generation -> date, region, gas_gen_mwh, gas_burn_bcf, available_at.
+
+    LOOKAHEAD NOTE: grid operators revise EIA-930 after the fact and the API
+    serves only today's values, so history is the latest vintage (revisions are
+    usually small). Every download is kept in data/raw/, so vintages accumulate
+    from now on. ``available_at`` = day + POWER_LAG_DAYS.
+    """
+    df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(records["period"]),
+            "region": records["respondent"],
+            "gas_gen_mwh": pd.to_numeric(records["value"], errors="coerce"),
+        }
+    ).dropna(subset=["gas_gen_mwh"])
+    df["gas_burn_bcf"] = df["gas_gen_mwh"] * GAS_HEAT_RATE_MMBTU_PER_MWH / MMBTU_PER_BCF
+    df["available_at"] = (df["date"] + pd.Timedelta(days=POWER_LAG_DAYS)).dt.tz_localize(ET)
+    return df.sort_values(["region", "date"]).reset_index(drop=True)
+
+
 # ---------------------------------------------------------------------------
 # orchestration
 # ---------------------------------------------------------------------------
@@ -353,6 +386,7 @@ def ingest_all(settings: Settings, refresh: bool = False) -> dict[str, pd.DataFr
         "eia_lng_exports_monthly": ("lng_exports_monthly", lambda r, _: tidy_monthly(
             r, settings.monthly_publication_lag_months, "lng_exports")),
         "eia_henry_hub_daily": ("henry_hub_daily", lambda r, _: tidy_prices(r)),
+        "eia_power_gas_daily": ("power_gas_gen_daily", lambda r, _: tidy_power(r)),
     }
     for out_name, (ds_name, tidy) in steps.items():
         try:

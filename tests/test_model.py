@@ -121,3 +121,16 @@ def test_pipeline_flow_week_with_a_late_posting_is_blank():
     wk = weekly_pipeline_flows(flows, rel).set_index("week_ending")
     assert wk.loc["2026-01-09", "flow_south_central_bcf"] == 7.0  # Fri 1/2 .. Thu 1/8, all on time
     assert "2026-01-16" not in wk.index                            # contains the late day -> no value
+
+
+def test_power_burn_week_is_fri_to_thu_and_needs_all_days():
+    from natgas.features import weekly_power_burn
+
+    days = pd.date_range("2025-09-26", "2026-10-15", freq="D")  # starts on a Friday
+    p = pd.DataFrame({"date": days, "region": "US48", "gas_burn_bcf": 5.0,
+                      "available_at": (days + pd.Timedelta(days=2)).tz_localize(ET)})
+    p = p[p["date"] != "2026-10-07"]  # one missing day
+    wk = weekly_power_burn(p).set_index("week_ending")
+    assert wk.loc["2026-10-02", "power_burn_bcf"] == 35.0          # Fri 9/25 .. Thu 10/1
+    assert wk.loc["2026-10-02", "power_burn_yoy_bcf"] == 0.0
+    assert np.isnan(wk.loc["2026-10-09", "power_burn_bcf"])        # Fri 10/2 .. Thu 10/8 with 10/7 missing

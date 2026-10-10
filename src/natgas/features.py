@@ -243,6 +243,21 @@ def weekly_pipeline_flows(flows: pd.DataFrame, releases: pd.DataFrame) -> pd.Dat
     return wide.reset_index()
 
 
+def weekly_power_burn(power_daily: pd.DataFrame, region: str = "US48") -> pd.DataFrame:
+    """Gas burned for power (EIA-930), summed over each storage week (gas days Fri-Thu).
+
+    A week needs all 7 days, else NaN. Adds the change vs the same week last
+    year. Returns week_ending, power_burn_bcf, power_burn_yoy_bcf, power_available_at.
+    """
+    p = power_daily[power_daily["region"] == region]
+    p = p.assign(week_ending=storage_week_ending(p["date"]))
+    wk = p.groupby("week_ending").agg(power_burn_bcf=("gas_burn_bcf", "sum"), n=("date", "nunique"),
+                                      power_available_at=("available_at", "max"))
+    wk.loc[wk["n"] < DAYS_PER_STORAGE_WEEK, "power_burn_bcf"] = np.nan
+    wk["power_burn_yoy_bcf"] = wk["power_burn_bcf"] - (wk.index - YEAR).map(wk["power_burn_bcf"]).values
+    return wk.drop(columns="n").reset_index()
+
+
 def assemble_features(
     target: pd.DataFrame,
     daily_dd: pd.DataFrame,
@@ -251,6 +266,7 @@ def assemble_features(
     lng: pd.DataFrame,
     sample_start: str | None = None,
     pipeline_flows: pd.DataFrame | None = None,
+    power_daily: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Pure builder: one row per report week with target_bcf and point-in-time features.
 
@@ -262,6 +278,7 @@ def assemble_features(
                 last week's first-reported level vs last year and vs 5-year average
       supply    latest *published* dry production and LNG exports (Bcf/d) and YoY change
       flows     (optional) net storage injection in public pipeline postings, per EIA region
+      power     (optional) gas burned for power (EIA-930), weekly total and change vs last year
       calendar  week of year as sin/cos
     """
     t = target.copy()
@@ -301,6 +318,10 @@ def assemble_features(
     if pipeline_flows is not None and len(pipeline_flows):
         t = t.merge(weekly_pipeline_flows(pipeline_flows, full[["week_ending", "release_at"]]), on="week_ending", how="left")
 
+    # gas burned for power (EIA-930, 2019 on)
+    if power_daily is not None and len(power_daily):
+        t = t.merge(weekly_power_burn(power_daily), on="week_ending", how="left")
+
     # calendar
     doy = t["week_ending"].dt.dayofyear
     t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
@@ -336,6 +357,7 @@ def build_feature_table(settings: Settings) -> pd.DataFrame:
         pd.read_parquet(d / "eia_lng_exports_monthly.parquet"),
         sample_start=settings.model_sample_start,
         pipeline_flows=pd.read_parquet(flows_path) if (flows_path := d / "pipeline_storage_daily.parquet").exists() else None,
+        power_daily=pd.read_parquet(power_path) if (power_path := d / "eia_power_gas_daily.parquet").exists() else None,
     )
     table.to_parquet(d / "features_weekly.parquet", index=False)
     log.info("wrote features_weekly.parquet (%d rows, %d features, %s to %s)", len(table),
