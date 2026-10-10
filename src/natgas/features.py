@@ -134,6 +134,31 @@ def build_target(consensus_weekly: pd.DataFrame) -> pd.DataFrame:
     )
 
 
+def extend_target(target: pd.DataFrame, eia_storage: pd.DataFrame, schedule: pd.DataFrame | None,
+                  today: pd.Timestamp) -> pd.DataFrame:
+    """Bring the Bloomberg target up to date for live use.
+
+    1. Weeks EIA has published but the Bloomberg export doesn't have yet (the
+       export goes stale between re-exports): the L48 change from EIA's own
+       weekly table, stamped with its release. Fresh weeks are first prints.
+    2. Reported-nowhere weeks that have already ended (``week_ending <= today``)
+       from Bloomberg's release schedule: target NaN. These are the weeks the
+       model forecasts live.
+    Adds ``target_source``: bloomberg | eia | pending.
+    """
+    out = target.assign(target_source="bloomberg")
+    l48 = eia_storage.loc[eia_storage["region"] == "Lower 48"].sort_values("week_ending")
+    chg = l48["working_gas_bcf"].diff().where(l48["week_ending"].diff() == WEEK)
+    eia = pd.DataFrame({"week_ending": l48["week_ending"], "release_at": l48["release_at"], "target_bcf": chg})
+    eia = eia[(eia["week_ending"] > out["week_ending"].max()) & eia["target_bcf"].notna()].assign(target_source="eia")
+    out = pd.concat([out, eia], ignore_index=True)
+    if schedule is not None:
+        nxt = schedule[(schedule["week_ending"] > out["week_ending"].max()) & (schedule["week_ending"] <= today)]
+        out = pd.concat([out, nxt[["week_ending", "release_at"]].assign(target_bcf=np.nan, target_source="pending")],
+                        ignore_index=True)
+    return out.sort_values("release_at").reset_index(drop=True)
+
+
 def storage_levels_first_reported(revisions: pd.DataFrame, history: pd.DataFrame, region: str = "Lower 48") -> pd.DataFrame:
     """Weekly working-gas level as first reported: week_ending, level_bcf.
 
@@ -289,14 +314,17 @@ def assemble_features(
 
 def feature_columns(table: pd.DataFrame) -> list[str]:
     """Model inputs: everything except keys, the target, and the audit timestamps."""
-    skip = {"week_ending", "release_at", "target_bcf"}
+    skip = {"week_ending", "release_at", "target_bcf", "target_source"}
     return [c for c in table.columns if c not in skip and not c.endswith("available_at")]
 
 
 def build_feature_table(settings: Settings) -> pd.DataFrame:
     """Read the processed tables, assemble, and write data/processed/features_weekly.parquet."""
     d = settings.processed_dir
-    target = build_target(pd.read_parquet(d / "consensus_weekly.parquet"))
+    schedule = pd.read_parquet(d / "release_schedule.parquet") if (d / "release_schedule.parquet").exists() else None
+    target = extend_target(build_target(pd.read_parquet(d / "consensus_weekly.parquet")),
+                           pd.read_parquet(d / "eia_storage_weekly.parquet"), schedule, pd.Timestamp.today().normalize())
+    target.to_parquet(d / "target_weekly.parquet", index=False)  # full printed history + pending weeks (naive baselines read it)
     levels = storage_levels_first_reported(
         pd.read_parquet(d / "eia_wngsr_revisions.parquet"), pd.read_parquet(d / "eia_wngsr_history.parquet")
     )

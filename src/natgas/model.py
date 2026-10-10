@@ -56,6 +56,9 @@ GBM_PARAMS = dict(
 )
 GBM_ROUNDS = 400
 MODELS = ["naive_ly", "naive_trend", "gbm"]
+# The model may not forecast a week without these. XGBoost would happily route NaN down a default
+# branch and return a number (it returned -308 Bcf for a week missing its last day of weather).
+REQUIRED_INPUTS = ["hdd_l48", "cdd_l48"]
 log = logging.getLogger(__name__)
 
 
@@ -150,11 +153,9 @@ def run(settings: Settings) -> pd.DataFrame:
     The naive baselines use the whole printed history (2003 on), which is all
     information from before each release.
     """
-    from natgas.features import build_target
-
     d = settings.processed_dir
     features = pd.read_parquet(d / "features_weekly.parquet")
-    history = build_target(pd.read_parquet(d / "consensus_weekly.parquet"))
+    history = pd.read_parquet(d / "target_weekly.parquet")  # Bloomberg prints + newer EIA prints + pending weeks
     cols = feature_columns(features)
     log.info("walk-forward: %d weeks, %d features, first %d weeks train-only", len(features), len(cols), settings.min_train_weeks)
 
@@ -163,6 +164,11 @@ def run(settings: Settings) -> pd.DataFrame:
     for name, fc in (("naive_ly", naive_same_week_last_year(history)), ("naive_trend", naive_with_trend(history))):
         out = out.merge(fc.rename(columns={"forecast_bcf": name}), on="week_ending", how="left")
     out = out.merge(wf.drop(columns="release_at"), on="week_ending", how="left")
+    incomplete = features[REQUIRED_INPUTS].isna().any(axis=1).values
+    if incomplete.any():
+        log.warning("no gbm forecast for %d week(s) missing %s: %s", incomplete.sum(), REQUIRED_INPUTS,
+                    [str(w.date()) for w in out.loc[incomplete, "week_ending"]])
+        out.loc[incomplete, "gbm"] = np.nan
     out.to_parquet(d / "forecasts.parquet", index=False)
     log.info("wrote forecasts.parquet (%d rows, %d scored by gbm)", len(out), out["gbm"].notna().sum())
     return out
