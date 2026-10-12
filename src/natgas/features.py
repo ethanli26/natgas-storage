@@ -197,6 +197,49 @@ def _mask_unavailable(df: pd.DataFrame, cols: list[str], avail_col: str) -> pd.D
     return df
 
 
+CPC_DIVISIONS = {   # EIA storage region -> CPC census divisions that cover most of it
+    "Lower 48": ["CONUS"], "East": ["1", "2", "5"], "Midwest": ["3", "4"],
+    "South Central": ["6", "7"], "Mountain": ["8"], "Pacific": ["9"],
+}
+FILL_RATIO_DAYS, FILL_RATIO_FALLBACK_DAYS, FILL_MIN_DD = 28, 365, 5.0
+
+
+def fill_weather_gaps(daily_dd: pd.DataFrame, cpc: pd.DataFrame) -> pd.DataFrame:
+    """Append CPC-based estimates for days AFTER the station data's last day (live lag only).
+
+    Each region's estimate = (mean of its CPC divisions that day) x (station / CPC degree days over
+    the trailing 28 days, or 365 when the 28-day CPC sum is under 5, e.g. CDD in winter). That
+    ratio absorbs the known level gap between the 50-station average and CPC's. Earlier days are
+    never touched, so history and the backtest are unchanged. Added rows carry ``source = "cpc_fill"``.
+    """
+    dd = daily_dd.assign(source=daily_dd.get("source", "ghcn"))
+    last = dd["date"].max()
+    rows = []
+    for region, divisions in CPC_DIVISIONS.items():
+        proxy = cpc[cpc["division"].isin(divisions)].groupby("date")[["hdd", "cdd", "available_at"]].agg(
+            {"hdd": "mean", "cdd": "mean", "available_at": "max"})
+        new = proxy[proxy.index > last]
+        if new.empty:
+            continue
+        mine = dd[dd["region"] == region].set_index("date")
+        est = {"date": new.index, "region": region, "available_at": new["available_at"].to_numpy(),
+               "tavg_f": float("nan"), "n_stations": 0, "weight_coverage": 1.0, "source": "cpc_fill"}
+        for col in ("hdd", "cdd"):
+            ratio = 1.0
+            for window in (FILL_RATIO_DAYS, FILL_RATIO_FALLBACK_DAYS):
+                days = pd.date_range(last - pd.Timedelta(days=window - 1), last)
+                p, m = proxy[col].reindex(days).sum(), mine[col].reindex(days).sum()
+                if p >= FILL_MIN_DD:
+                    ratio = m / p
+                    break
+            est[col] = new[col].to_numpy() * ratio
+        rows.append(pd.DataFrame(est))
+    if not rows:
+        return dd
+    log.info("weather: filled %d region-day(s) after %s from CPC", sum(len(r) for r in rows), last.date())
+    return pd.concat([dd, *rows], ignore_index=True)
+
+
 def _weather_wide(daily_dd: pd.DataFrame) -> pd.DataFrame:
     """Report-week HDD/CDD per region, one row per week, plus weather_available_at."""
     wk = weekly_degree_days(daily_dd)
@@ -371,6 +414,13 @@ def feature_columns(table: pd.DataFrame) -> list[str]:
     return [c for c in table.columns if c not in skip and not c.endswith("available_at")]
 
 
+def _daily_weather(d) -> pd.DataFrame:
+    """Station degree days, extended past their last day with CPC estimates when CPC is fresher."""
+    daily = pd.read_parquet(d / "noaa_degree_days_daily.parquet")
+    cpc_path = d / "cpc_degree_days_daily.parquet"
+    return fill_weather_gaps(daily, pd.read_parquet(cpc_path)) if cpc_path.exists() else daily
+
+
 def build_feature_table(settings: Settings) -> pd.DataFrame:
     """Read the processed tables, assemble, and write data/processed/features_weekly.parquet."""
     d = settings.processed_dir
@@ -383,7 +433,7 @@ def build_feature_table(settings: Settings) -> pd.DataFrame:
     )
     table = assemble_features(
         target,
-        pd.read_parquet(d / "noaa_degree_days_daily.parquet"),
+        _daily_weather(d),
         levels,
         None,  # Natural Gas Monthly production / LNG: superseded by STEO vintages (fresher, point-in-time)
         None,

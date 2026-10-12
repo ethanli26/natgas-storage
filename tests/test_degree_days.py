@@ -69,3 +69,28 @@ def test_weekly_sum_and_partial_week_is_nan():
     assert pd.isna(partial.hdd) and partial.n_days == 3
     # the week is known once its LAST gas day (Thu 9/10) is available: 9/13
     assert full.available_at == pd.Timestamp("2026-09-13", tz="America/New_York")
+
+
+def test_cpc_parse_reads_divisions_and_conus(tmp_path):
+    from natgas.ingest.cpc import parse
+
+    for kind, vals in (("Heating", ("10|12", "20|22")), ("Cooling", ("0|1", "5|6"))):
+        (tmp_path / f"Population.{kind}.txt").write_text(
+            f"Product: x\nRegion|20260105|20260106\n1|{vals[0]}\nCONUS|{vals[1]}\n")
+    out = parse(sorted(tmp_path.glob("*.txt"))).set_index(["date", "division"])
+    assert out.loc[(pd.Timestamp("2026-01-06"), "CONUS"), "hdd"] == 22
+    assert out.loc[(pd.Timestamp("2026-01-05"), "1"), "cdd"] == 0
+
+
+def test_cpc_fill_only_extends_past_the_last_station_day_and_rescales():
+    from natgas.features import fill_weather_gaps
+
+    days = pd.date_range("2026-01-01", periods=30)
+    stations = pd.DataFrame({"date": days[:28], "region": "Lower 48", "hdd": 20.0, "cdd": 0.0, "tavg_f": 45.0,
+                             "n_stations": 50, "weight_coverage": 1.0, "available_at": days[:28]})
+    cpc = pd.DataFrame({"date": days, "division": "CONUS", "hdd": 40.0, "cdd": 0.0, "available_at": days})
+    out = fill_weather_gaps(stations, cpc)
+    added = out[out["source"] == "cpc_fill"]
+    assert list(added["date"]) == list(days[28:])                    # history untouched, only the gap
+    assert added["hdd"].tolist() == [20.0, 20.0]                     # CPC 40 x (stations 20 / CPC 40)
+    assert added["cdd"].tolist() == [0.0, 0.0]                       # no CDD history: ratio 1 x 0
