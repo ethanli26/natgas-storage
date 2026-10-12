@@ -153,3 +153,13 @@ def test_steo_uses_the_latest_release_before_the_report_only():
     late.loc[late["release_month"] == "2026-10-01", "available_at"] = pd.Timestamp("2026-10-15 10:30", tz=ET)
     out = steo_features(t, late).set_index("week_ending")
     assert out.loc["2026-10-09", "steo_dry_production"] == 100.0  # published AT the release: not usable
+
+
+def test_ablation_ladder_is_cumulative_and_reports_leftovers(caplog):
+    from natgas.ablation import ladder_columns
+
+    cols = ["hdd_l48", "prev_change_bcf", "woy_sin", "flow_south_central_bcf", "power_burn_bcf", "steo_power", "mystery"]
+    steps = ladder_columns(cols)
+    assert [len(c) for _, c in steps] == [3, 4, 5, 6]          # each step keeps everything before it
+    assert steps[-1][1][-1] == "steo_power"
+    assert "mystery" in caplog.text                           # an ungrouped feature is called out, not hidden
