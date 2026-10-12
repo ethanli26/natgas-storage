@@ -286,8 +286,8 @@ def assemble_features(
     target: pd.DataFrame,
     daily_dd: pd.DataFrame,
     levels: pd.DataFrame,
-    production: pd.DataFrame,
-    lng: pd.DataFrame,
+    production: pd.DataFrame | None = None,
+    lng: pd.DataFrame | None = None,
     sample_start: str | None = None,
     pipeline_flows: pd.DataFrame | None = None,
     power_daily: pd.DataFrame | None = None,
@@ -301,7 +301,7 @@ def assemble_features(
       weather   report-week HDD/CDD per region, L48 change vs same week last year
       storage   last week's printed change; same week last year's printed change;
                 last week's first-reported level vs last year and vs 5-year average
-      supply    latest *published* dry production and LNG exports (Bcf/d) and YoY change
+      supply    (optional) latest *published* Natural Gas Monthly production / LNG exports, ~3 months old
       flows     (optional) net storage injection in public pipeline postings, per EIA region
       power     (optional) gas burned for power (EIA-930), weekly total and change vs last year
       steo      (optional) EIA's monthly supply/demand estimates (STEO), latest release before the report
@@ -336,9 +336,11 @@ def assemble_features(
     t["level_available_at"] = _release_lookup(full, prev)
     t = _mask_unavailable(t, ["level_prev_bcf", "level_prev_vs_ly_bcf", "level_prev_vs_5y_bcf"], "level_available_at")
 
-    # supply: latest month published strictly before release (monthly data lags ~2-3 months)
+    # supply from the Natural Gas Monthly: latest month published before release (~2-3 months old).
+    # Optional: the pipeline now uses the fresher STEO vintages instead (same or better walk-forward).
     for prefix, df, col in (("prod_", production, "dry_production_bcfd"), ("lng_", lng, "lng_exports_bcfd")):
-        t = pit.asof_before(t, _monthly_with_yoy(df, col), prefix=prefix)
+        if df is not None:
+            t = pit.asof_before(t, _monthly_with_yoy(df, col), prefix=prefix)
 
     # pipeline flows into/out of storage (only weeks fully posted before release)
     if pipeline_flows is not None and len(pipeline_flows):
@@ -383,8 +385,8 @@ def build_feature_table(settings: Settings) -> pd.DataFrame:
         target,
         pd.read_parquet(d / "noaa_degree_days_daily.parquet"),
         levels,
-        pd.read_parquet(d / "eia_dry_production_monthly.parquet"),
-        pd.read_parquet(d / "eia_lng_exports_monthly.parquet"),
+        None,  # Natural Gas Monthly production / LNG: superseded by STEO vintages (fresher, point-in-time)
+        None,
         sample_start=settings.model_sample_start,
         pipeline_flows=pd.read_parquet(flows_path) if (flows_path := d / "pipeline_storage_daily.parquet").exists() else None,
         power_daily=pd.read_parquet(power_path) if (power_path := d / "eia_power_gas_daily.parquet").exists() else None,

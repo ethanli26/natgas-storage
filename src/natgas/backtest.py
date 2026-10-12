@@ -290,3 +290,6 @@ def run(settings: Settings) -> None:
     prices = pd.read_parquet(d / "eia_henry_hub_daily.parquet")
     (settings.reports_dir / "backtest_price_reaction.md").write_text(price_reaction_report(prices, consensus))
     log.info("wrote reports/backtest_price_reaction.md")
+
+    from natgas import figures
+    figures.run(settings)

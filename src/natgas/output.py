@@ -73,10 +73,15 @@ def explain_drivers(row: pd.Series) -> list[str]:
     if pd.notna(row.get("flow_south_central_bcf")):
         out.append(f"Transco storage points (South Central only) showed {row['flow_south_central_bcf']:+.1f} Bcf net injection "
                    "this week. One pipeline, a small slice of the region.")
-    if pd.notna(row.get("prod_dry_production_bcfd")):
-        out.append(f"Latest published supply: dry production {row['prod_dry_production_bcfd']:.1f} Bcf/d "
-                   f"({row['prod_dry_production_bcfd_yoy']:+.1f} y/y), LNG exports {row['lng_lng_exports_bcfd']:.1f} Bcf/d "
-                   f"({row['lng_lng_exports_bcfd_yoy']:+.1f} y/y). Monthly, about 3 months old.")
+    if pd.notna(row.get("power_burn_bcf")):
+        out.append(f"Gas burned for power (EIA-930): {row['power_burn_bcf']:.0f} Bcf this week "
+                   f"({row['power_burn_yoy_bcf']:+.0f} vs the same week last year).")
+    if pd.notna(row.get("steo_dry_production")):
+        lng = f", LNG exports {row['steo_lng_exports']:.1f} Bcf/d" if pd.notna(row.get("steo_lng_exports")) else ""
+        out.append(f"EIA's latest monthly outlook (STEO) for this month: dry production {row['steo_dry_production']:.1f} Bcf/d "
+                   f"({row['steo_dry_production_yoy']:+.1f} y/y){lng}; EIA expects a net storage "
+                   f"{'withdrawal' if row['steo_net_withdrawals'] > 0 else 'injection'} of "
+                   f"{abs(row['steo_net_withdrawals']) * 7:.0f} Bcf per week on average.")
     return out
 
 
@@ -89,8 +94,8 @@ def data_status(row: pd.Series, daily_dd: pd.DataFrame, now: pd.Timestamp) -> pd
              "complete": n_days == 7, "as_of": wk["available_at"].max() if n_days else pd.NaT}]
     for name, col, val in [("last week's EIA print", "prev_change_available_at", "prev_change_bcf"),
                            ("storage level vs 5-yr", "level_available_at", "level_prev_vs_5y_bcf"),
-                           ("monthly production", "prod_available_at", "prod_dry_production_bcfd"),
-                           ("monthly LNG exports", "lng_available_at", "lng_lng_exports_bcfd"),
+                           ("gas burned for power (EIA-930)", "power_available_at", "power_burn_bcf"),
+                           ("EIA monthly outlook (STEO)", "steo_available_at", "steo_dry_production"),
                            ("Transco storage flows", "flow_available_at", "flow_south_central_bcf")]:
         rows.append({"input": name, "detail": "", "complete": pd.notna(row.get(val)), "as_of": row.get(col, pd.NaT)})
     st = pd.DataFrame(rows)

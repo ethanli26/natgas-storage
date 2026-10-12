@@ -127,7 +127,7 @@ def fetch_api(settings: Settings, ds: EIADataset, refresh: bool = False) -> list
         return cached
 
     url = f"{settings.eia_base_url}/{ds.route}/data/"
-    stamp, pages, offset = raw_store.utc_stamp(), [], 0
+    stamp, bodies, offset = raw_store.utc_stamp(), [], 0  # pages stay in memory until ALL have arrived
     while True:
         params = {
             "api_key": settings.eia_api_key,
@@ -152,16 +152,18 @@ def fetch_api(settings: Settings, ds: EIADataset, refresh: bool = False) -> list
         if "error" in body:
             raise EIAError(f"eia/{ds.name}: {body['error']}")
 
-        pages.append(
-            raw_store.save_raw(
-                settings.raw_dir, "eia", ds.name, resp.content,
-                ext="json", url=url, params=params, tag=tag, stamp=stamp, part=len(pages),
-            )
-        )
+        bodies.append((resp.content, dict(params)))
         n, total = len(body["response"]["data"]), int(body["response"]["total"])
         offset += n
         if n == 0 or offset >= total:
             break
+    # Save only a complete download. Saving page by page left a partial group behind when a later
+    # page failed, and the next run then reused it as if it were the whole series.
+    pages = [
+        raw_store.save_raw(settings.raw_dir, "eia", ds.name, content,
+                           ext="json", url=url, params=prm, tag=tag, stamp=stamp, part=i)
+        for i, (content, prm) in enumerate(bodies)
+    ]
     log.info("eia/%s: downloaded %d rows in %d page(s)", ds.name, offset, len(pages))
     return pages
 
