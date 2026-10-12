@@ -47,3 +47,16 @@ def test_regression_recovers_a_negative_slope():
     df = pd.DataFrame({"surprise": x, "reaction_pct": -0.25 * x + rng.normal(0, 1, 400)})
     r = price_reaction_regression(df, "surprise")
     assert abs(r.params["surprise"] + 0.25) < 0.03 and r.pvalues["surprise"] < 0.001
+
+
+def test_intraday_uses_last_trade_before_release_and_flags_rolls():
+    from natgas.backtest import intraday_reaction
+
+    t = pd.date_range("2023-02-16 14:20", "2023-02-16 15:40", freq="1min", tz="UTC")  # 09:20-10:40 ET
+    bars = pd.DataFrame({"series": "NG.c.0", "instrument_id": 1, "close": 3.0}, index=t)
+    bars.loc[bars.index >= "2023-02-16 15:30", "close"] = 2.9   # the 10:30 ET bar and after: price drops
+    cal = _cal("2023-02-16 10:30")
+    r = intraday_reaction(bars, cal, horizons=(1, 5)).iloc[0]
+    assert r.px_pre == 3.0 and r.px_1m == 2.9 and not r.roll       # pre = 10:29 bar; +1m = 10:30 bar close
+    bars.loc[bars.index >= "2023-02-16 15:33", "instrument_id"] = 2  # contract changes 3 minutes in
+    assert intraday_reaction(bars, cal, horizons=(1, 5)).iloc[0].roll

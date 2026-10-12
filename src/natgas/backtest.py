@@ -157,6 +157,69 @@ def reaction_window(prices: pd.DataFrame, calendar: pd.DataFrame, series: str = 
     return out.reset_index(drop=True)
 
 
+INTRADAY_HORIZONS_MIN = (1, 5, 15, 30, 60)
+
+
+def intraday_reaction(bars: pd.DataFrame, calendar: pd.DataFrame, series: str = "NG.c.0",
+                      horizons: tuple[int, ...] = INTRADAY_HORIZONS_MIN, max_stale_min: int = 10) -> pd.DataFrame:
+    """Minute-by-minute price reaction to each release, from 1-minute bars.
+
+    ``bars``: index = bar start time (tz-aware), columns series, instrument_id, close. A bar
+    stamped 10:29 covers 10:29:00-10:29:59, so its close is the last trade *before* a 10:30
+    release; the price "k minutes after" is the close of the bar starting at release + k - 1.
+    Missing minutes (no trades) fall back to the last earlier bar, at most ``max_stale_min`` old.
+
+    Returns week_ending, release_at, px_pre, px_<k>m and ret_<k>m (log %, vs px_pre) per horizon,
+    and ``roll`` (the continuous contract changed inside the window: drop those rows).
+    """
+    b = bars[bars["series"] == series].sort_index()
+    t = b.index.tz_convert("UTC")
+    close, inst = b["close"].to_numpy(), b["instrument_id"].to_numpy()
+    rows = []
+    for _, r in calendar.iterrows():
+        rel = r["release_at"].tz_convert("UTC")
+        def at(when):  # close of the last bar starting strictly before `when`, if fresh enough
+            i = t.searchsorted(when, side="left") - 1
+            return (close[i], inst[i]) if i >= 0 and when - t[i] <= pd.Timedelta(minutes=max_stale_min + 1) else (np.nan, None)
+        pre, inst0 = at(rel)
+        if np.isnan(pre):
+            continue
+        row = {"week_ending": r["week_ending"], "release_at": r["release_at"], "px_pre": pre, "roll": False}
+        for k in horizons:
+            px, ik = at(rel + pd.Timedelta(minutes=k))
+            row[f"px_{k}m"], row[f"ret_{k}m"] = px, 100 * np.log(px / pre)
+            row["roll"] |= ik is not None and ik != inst0
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def intraday_report(react: pd.DataFrame, consensus: pd.DataFrame) -> str:
+    """Markdown: how fast and how far NG futures move on the surprise, minute by minute."""
+    d = react[~react["roll"]].merge(consensus[["week_ending", "surprise"]], on="week_ending").dropna(subset=["surprise"])
+    hs = [int(c[4:-1]) for c in d.columns if c.startswith("ret_") and c.endswith("m")]
+    rows = []
+    for k in hs:
+        r = price_reaction_regression(d, "surprise", f"ret_{k}m")
+        rows.append({"minutes after": k, "n": int(r.nobs), "coef_pct_per_bcf": f"{r.params['surprise']:+.3f}",
+                     "t": round(float(r.tvalues["surprise"]), 1), "r2": f"{r.rsquared:.3f}",
+                     "median |move| %": f"{d[f'ret_{k}m'].abs().median():.2f}"})
+    tab = pd.DataFrame(rows)
+    lines = ["## Intraday: minutes after the release (NYMEX front month, 1-minute bars)", "",
+             f"{len(d)} releases ({d['week_ending'].min().date()} to {d['week_ending'].max().date()}); "
+             f"{int(react['roll'].sum())} roll windows dropped. Pre-release price = last trade before release_at.", "",
+             _fmt_table(tab), ""]
+    if {1, 60} <= set(hs):
+        share = d["ret_1m"].abs().median() / d["ret_60m"].abs().median()
+        late = price_reaction_regression(d.assign(drift=d["ret_60m"] - d["ret_5m"]), "surprise", "drift")
+        follow = price_reaction_regression(d.assign(drift=d["ret_60m"] - d["ret_5m"]), "ret_5m", "drift")
+        lines += [f"- Speed: the median 1-minute move is {share:.0%} of the median 60-minute move.",
+                  f"- After the first 5 minutes, does price keep drifting with the surprise? "
+                  f"drift(5->60m) on surprise: {late.params['surprise']:+.3f} %/Bcf (t {late.tvalues['surprise']:+.1f}).",
+                  f"- Continuation vs reversal of the first 5 minutes: drift(5->60m) on ret_5m: "
+                  f"{follow.params['ret_5m']:+.2f} (t {follow.tvalues['ret_5m']:+.1f}; >0 continues, <0 reverses).", ""]
+    return "\n".join(lines)
+
+
 def price_reaction_regression(df: pd.DataFrame, x_cols: list[str] | str = "surprise", reaction_col: str = "reaction_pct"):
     """OLS of the price reaction on one or more regressors, HC3-robust errors. Returns statsmodels results."""
     import statsmodels.api as sm
@@ -288,7 +351,13 @@ def run(settings: Settings) -> None:
     log.info("wrote reports/backtest_accuracy.csv and reports/backtest_accuracy.md")
 
     prices = pd.read_parquet(d / "eia_henry_hub_daily.parquet")
-    (settings.reports_dir / "backtest_price_reaction.md").write_text(price_reaction_report(prices, consensus))
+    report = price_reaction_report(prices, consensus)
+    if settings.ng_1m_path is not None and settings.ng_1m_path.exists():
+        bars = pd.read_parquet(settings.ng_1m_path)
+        report += "\n" + intraday_report(intraday_reaction(bars, consensus[["week_ending", "release_at"]]), consensus)
+    else:
+        log.info("no 1-minute bars configured ([databento] ng_1m_path); intraday section skipped")
+    (settings.reports_dir / "backtest_price_reaction.md").write_text(report)
     log.info("wrote reports/backtest_price_reaction.md")
 
     from natgas import figures

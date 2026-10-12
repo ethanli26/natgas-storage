@@ -45,6 +45,11 @@ cache_max_age_hours = 12
 storage_points_file = "config/storage_points.csv"
 start_date = "2015-01-01"    # Transco keeps POST-cycle history back to at least 2015
 
+[databento]
+# Optional, licensed (not redistributable): 1-minute NG futures bars around each release, from a
+# local Databento pull (columns series, instrument_id, close; index = bar start time). Leave empty to skip.
+ng_1m_path = ""
+
 [calendar]
 # Holiday exceptions to the standard Thursday 10:30 ET release, transcribed
 # from EIA's published schedule (see the file header for sources).
