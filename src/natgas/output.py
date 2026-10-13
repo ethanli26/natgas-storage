@@ -107,7 +107,7 @@ def data_status(row: pd.Series, daily_dd: pd.DataFrame, now: pd.Timestamp) -> pd
 def track_record(forecasts: pd.DataFrame, consensus: pd.DataFrame, prices: pd.DataFrame) -> dict:
     """Walk-forward RMSE (model, consensus), the model's direction hit rate, and the recent price slope."""
     d = forecasts.merge(consensus[["week_ending", "consensus"]], on="week_ending").dropna(
-        subset=["actual_bcf", "gbm", "consensus"])
+        subset=["actual_bcf", "model", "consensus"])
     rmse = lambda e: float(np.sqrt((e ** 2).mean()))  # noqa: E731
     dirn = backtest.direction_vs_consensus(d)
     w = backtest.reaction_window(prices, consensus[["week_ending", "release_at"]], "nymex_c1")
@@ -115,7 +115,7 @@ def track_record(forecasts: pd.DataFrame, consensus: pd.DataFrame, prices: pd.Da
     recent = w[w["week_ending"] >= "2015-01-01"]
     slope = float(backtest.price_reaction_regression(recent, "surprise").params["surprise"]) if len(recent) > 30 else np.nan
     return {"n": len(d), "start": d["week_ending"].min(), "end": d["week_ending"].max(),
-            "rmse_model": rmse(d["actual_bcf"] - d["gbm"]), "rmse_consensus": rmse(d["actual_bcf"] - d["consensus"]),
+            "rmse_model": rmse(d["actual_bcf"] - d["model"]), "rmse_consensus": rmse(d["actual_bcf"] - d["consensus"]),
             "hit_rate": dirn["hit_rate"], "hit_n": dirn["n"], "slope_pct_per_bcf": slope,
             "slope_n": len(recent)}
 
@@ -131,7 +131,7 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
              f"Storage week = gas days {gas_days} (EIA snapshot Friday 9 a.m. CT). Brief generated {now:%Y-%m-%d %H:%M} ET.", ""]
 
     lines += ["## Forecast (Bcf, injection > 0)", ""]
-    model_txt = f"**{fc['gbm']:+.0f}**" if pd.notna(fc.get("gbm")) else "not ready (inputs incomplete, see Data status)"
+    model_txt = f"**{fc['model']:+.0f}**" if pd.notna(fc.get("model")) else "not ready (inputs incomplete, see Data status)"
     cons_txt = f"{consensus_now:+.0f}" if pd.notna(consensus_now) else "not out yet (survey usually lands Wednesday; re-export from Bloomberg)"
     lines += ["| forecast | value |", "|---|---|",
               f"| model (XGBoost, blind to consensus) | {model_txt} |",
@@ -140,8 +140,8 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
               f"| same week last year + trend | {fc['naive_trend']:+.0f} |"]
     if not pending and pd.notna(fc.get("actual_bcf")):
         lines.append(f"| **actual** | **{fc['actual_bcf']:+.0f}** |")
-    if pd.notna(fc.get("gbm")) and pd.notna(consensus_now):
-        lean = fc["gbm"] - consensus_now
+    if pd.notna(fc.get("model")) and pd.notna(consensus_now):
+        lean = fc["model"] - consensus_now
         lines += ["", f"Model lean vs consensus: **{lean:+.0f} Bcf** (model {'above' if lean > 0 else 'below'} the street)."]
     lines += [""]
 

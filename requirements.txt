@@ -12,6 +12,7 @@ openpyxl==3.1.5        # reads the Bloomberg consensus export (data/raw/manual/e
 # --- modeling + evaluation ---
 xgboost==3.4.1         # gradient boosting model (macOS needs `brew install libomp`)
 statsmodels==0.15.0    # OLS with robust standard errors for the price-reaction regression
+scikit-learn==1.9.1    # test-only: cross-checks the hand-written ridge in model.Ridge
 
 # --- exploration + output ---
 matplotlib==3.11.2

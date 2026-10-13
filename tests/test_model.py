@@ -42,8 +42,8 @@ def test_forecast_does_not_change_when_the_future_is_rewritten():
     b = model.walk_forward_forecast(poisoned, cols, min_train_weeks=52, params=FAST, rounds=20)
 
     past = a["release_at"] < cutoff
-    pd.testing.assert_series_equal(a.loc[past, "gbm"], b.loc[past, "gbm"])
-    assert not np.allclose(a.loc[~past, "gbm"], b.loc[~past, "gbm"])  # the canary is alive
+    pd.testing.assert_series_equal(a.loc[past, "model"], b.loc[past, "model"])
+    assert not np.allclose(a.loc[~past, "model"], b.loc[~past, "model"])  # the canary is alive
 
 
 def test_reports_released_together_never_train_each_other():
@@ -163,3 +163,50 @@ def test_ablation_ladder_is_cumulative_and_reports_leftovers(caplog):
     assert [len(c) for _, c in steps] == [3, 4, 5, 6]          # each step keeps everything before it
     assert steps[-1][1][-1] == "steo_power"
     assert "mystery" in caplog.text                           # an ungrouped feature is called out, not hidden
+
+
+def _linear_weeks(n=200, seed=1):
+    rng = np.random.default_rng(seed)
+    weeks = pd.date_range("2018-01-05", periods=n, freq="7D")
+    x = rng.uniform(0, 1, n)
+    x[-1] = 2.0  # the last week is twice as extreme as anything seen in training
+    return pd.DataFrame({"week_ending": weeks,
+                         "release_at": (weeks + pd.Timedelta(days=6, hours=10, minutes=30)).tz_localize(ET),
+                         "target_bcf": 10 * x + rng.normal(0, 0.1, n), "f1": x})
+
+
+def test_hybrid_extrapolates_where_trees_cannot():
+    d = _linear_weeks()
+    last = lambda kind: model.walk_forward_forecast(d, ["f1"], min_train_weeks=150, kind=kind, rounds=50).iloc[-1]["model"]
+    assert abs(last("hybrid") - 20) < 2        # ridge carries the line past the training range
+    assert last("gbm") < 12                   # trees cap at the largest value they saw (~10)
+
+
+def test_hybrid_survives_a_feature_missing_from_all_training_weeks():
+    d = _linear_weeks().assign(f2=np.nan)
+    d.loc[d.index[-5:], "f2"] = 1e6  # appears only in the test weeks, at an absurd scale
+    out = model.walk_forward_forecast(d, ["f1", "f2"], min_train_weeks=150, rounds=50)
+    assert out["model"].abs().max() < 100      # dropped for lack of training data, not extrapolated
+
+
+def test_hand_written_ridge_matches_scikit_learn():
+    """model.Ridge is hand-written (it needs per-window feature dropping and clipping); on clean data it must
+    agree with scikit-learn's imputer + scaler + ridge pipeline."""
+    pytest.importorskip("sklearn")
+    from sklearn.impute import SimpleImputer
+    from sklearn.linear_model import Ridge as SkRidge
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    rng = np.random.default_rng(3)
+    X = pd.DataFrame(rng.normal(size=(300, 4)), columns=["hdd_l48", "cdd_l48", "f3", "f4"])
+    X.loc[rng.choice(300, 40, replace=False), "f3"] = np.nan  # some gaps, filled with the training median
+    y = X.fillna(0).to_numpy() @ [3.0, -2.0, 1.0, 0.5] + rng.normal(0, 0.5, 300)
+    winter = (rng.uniform(size=300) > 0.5).astype(float)
+    Xtr, Xte, ytr, wtr, wte = X.iloc[:250], X.iloc[250:], y[:250], winter[:250], winter[250:]
+
+    ours = model.Ridge().fit(Xtr, ytr, wtr, X_test=Xte).predict(Xte, wte)
+    Z = lambda D, w: D.assign(hdd_l48_x_winter=D["hdd_l48"] * w, cdd_l48_x_winter=D["cdd_l48"] * w)
+    sk = make_pipeline(SimpleImputer(strategy="median", add_indicator=True), StandardScaler(),
+                       SkRidge(alpha=model.RIDGE_ALPHA)).fit(Z(Xtr, wtr), ytr).predict(Z(Xte, wte))
+    assert np.max(np.abs(ours - sk)) < 0.05

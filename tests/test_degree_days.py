@@ -94,3 +94,11 @@ def test_cpc_fill_only_extends_past_the_last_station_day_and_rescales():
     assert list(added["date"]) == list(days[28:])                    # history untouched, only the gap
     assert added["hdd"].tolist() == [20.0, 20.0]                     # CPC 40 x (stations 20 / CPC 40)
     assert added["cdd"].tolist() == [0.0, 0.0]                       # no CDD history: ratio 1 x 0
+
+
+def test_holiday_week_flags_thanksgiving_and_christmas_weeks():
+    from natgas.features import holiday_week
+
+    w = pd.Series(pd.to_datetime(["2026-11-27", "2026-12-04", "2026-12-25", "2027-01-01", "2026-10-09"]))
+    # Thanksgiving 2026 = Thu 11/26 (gas days 11/20-11/26 -> week ending 11/27); Christmas Fri 12/25 -> week ending 1/1
+    assert list(holiday_week(w)) == [1, 0, 0, 1, 0]

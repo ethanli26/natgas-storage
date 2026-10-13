@@ -52,10 +52,10 @@ def forecast_vs_actual(forecasts: pd.DataFrame, consensus: pd.DataFrame, path, w
     ax.axhline(0, color=INK_2, linewidth=0.8)
     ax.plot(d["week_ending"], d["actual_bcf"], color=INK, linewidth=2, label="Actual (as printed)")
     ax.plot(d["week_ending"], d["consensus"], color=CONSENSUS, linewidth=2, label="Consensus (survey median)")
-    ax.plot(d["week_ending"], d["gbm"], color=MODEL, linewidth=2, label="Model (blind to consensus)")
-    last = d.dropna(subset=["gbm", "consensus"]).iloc[-1]
+    ax.plot(d["week_ending"], d["model"], color=MODEL, linewidth=2, label="Model (blind to consensus)")
+    last = d.dropna(subset=["model", "consensus"]).iloc[-1]
     # end-of-line labels, pushed apart so they never overlap (lines end within a few Bcf of each other)
-    ends = sorted(((last[c], n) for c, n in (("actual_bcf", "Actual"), ("consensus", "Consensus"), ("gbm", "Model"))))
+    ends = sorted(((last[c], n) for c, n in (("actual_bcf", "Actual"), ("consensus", "Consensus"), ("model", "Model"))))
     lo, hi = ax.get_ylim()
     gap = 0.045 * (hi - lo)
     ys = [ends[0][0]]
@@ -74,10 +74,10 @@ def forecast_vs_actual(forecasts: pd.DataFrame, consensus: pd.DataFrame, path, w
 def error_by_year(forecasts: pd.DataFrame, consensus: pd.DataFrame, path) -> None:
     """RMSE per year, model vs consensus, same weeks."""
     d = forecasts.merge(consensus[["week_ending", "consensus"]], on="week_ending").dropna(
-        subset=["actual_bcf", "gbm", "consensus"])
+        subset=["actual_bcf", "model", "consensus"])
     d = d[d["week_ending"].dt.year.map(d["week_ending"].dt.year.value_counts()) >= 26]  # skip stub years
     yr = d.groupby(d["week_ending"].dt.year).apply(
-        lambda g: pd.Series({"Model": np.sqrt(((g.actual_bcf - g.gbm) ** 2).mean()),
+        lambda g: pd.Series({"Model": np.sqrt(((g.actual_bcf - g.model) ** 2).mean()),
                              "Consensus": np.sqrt(((g.actual_bcf - g.consensus) ** 2).mean())}), include_groups=False)
     x = np.arange(len(yr))
     fig, ax = plt.subplots(figsize=(10, 3.8), dpi=150)

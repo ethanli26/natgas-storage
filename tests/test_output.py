@@ -39,7 +39,7 @@ def test_status_flags_an_incomplete_weather_week():
 
 def test_brief_says_not_ready_instead_of_printing_a_number():
     row = _features().iloc[2]
-    fc = pd.Series({"gbm": np.nan, "naive_ly": 80.0, "naive_trend": 67.0, "actual_bcf": np.nan})
+    fc = pd.Series({"model": np.nan, "naive_ly": 80.0, "naive_trend": 67.0, "actual_bcf": np.nan})
     st = pd.DataFrame([{"input": "weather (gas days Fri-Thu)", "detail": "6/7 days", "complete": False,
                         "as_of": "", "before_release": True}])
     rec = {"n": 10, "start": pd.Timestamp("2020-01-03"), "end": pd.Timestamp("2026-09-18"), "rmse_model": 16.0,

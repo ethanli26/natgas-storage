@@ -61,7 +61,7 @@ def forecast_accuracy(forecasts: pd.DataFrame, consensus: pd.DataFrame | None = 
     Only weeks where every forecast exists are kept, so rows are comparable.
     Returns long format: model, group, bucket, n, bias, std, mae, rmse.
     """
-    models = [c for c in ("naive_ly", "naive_trend", "gbm") if c in forecasts]
+    models = [c for c in ("naive_ly", "naive_trend", "model") if c in forecasts]
     df = forecasts.copy()
     if consensus is not None:
         df = df.merge(consensus[["week_ending", "consensus"]], on="week_ending", how="left")
@@ -92,7 +92,7 @@ def diebold_mariano(e1: pd.Series, e2: pd.Series, lags: int = 4) -> dict:
     return {"mean_d": float(res.params[0]), "t": float(res.tvalues[0]), "p": float(res.pvalues[0])}
 
 
-def direction_vs_consensus(df: pd.DataFrame, model: str = "gbm") -> dict:
+def direction_vs_consensus(df: pd.DataFrame, model: str = "model") -> dict:
     """Does sign(model - consensus) call the sign of the surprise (actual - consensus)?
 
     This is the trading question: when we disagree with the street, are we right
@@ -295,9 +295,9 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
     """Markdown: model vs consensus vs naive, overall / by season / by year, plus the two significance tests."""
     acc = forecast_accuracy(forecasts, consensus)
     df = forecasts.merge(consensus[["week_ending", "consensus"]], on="week_ending").dropna(
-        subset=["actual_bcf", "naive_ly", "naive_trend", "gbm", "consensus"])
-    err = {m: df["actual_bcf"] - df[m] for m in ("gbm", "consensus", "naive_ly", "naive_trend")}
-    order = ["gbm", "consensus", "naive_ly", "naive_trend"]
+        subset=["actual_bcf", "naive_ly", "naive_trend", "model", "consensus"])
+    err = {m: df["actual_bcf"] - df[m] for m in ("model", "consensus", "naive_ly", "naive_trend")}
+    order = ["model", "consensus", "naive_ly", "naive_trend"]
 
     def pivot(group, stat):
         t = acc[acc["group"] == group].pivot(index="bucket", columns="model", values=stat)[order]
@@ -306,8 +306,8 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
     overall = acc[acc["group"] == "overall"].set_index("model").loc[order, ["n", "bias", "std", "mae", "rmse"]].reset_index()
     by_season = pivot("season", "rmse")
     by_year = pivot("year", "rmse").merge(
-        acc[(acc["group"] == "year") & (acc["model"] == "gbm")][["bucket", "n"]].rename(columns={"bucket": "year"}), on="year")
-    dm = pd.DataFrame([{"comparison": f"gbm vs {b}", **diebold_mariano(err["gbm"], err[b])}
+        acc[(acc["group"] == "year") & (acc["model"] == "model")][["bucket", "n"]].rename(columns={"bucket": "year"}), on="year")
+    dm = pd.DataFrame([{"comparison": f"model vs {b}", **diebold_mariano(err["model"], err[b])}
                        for b in ("consensus", "naive_ly", "naive_trend")])
     dm["p"] = dm["p"].map(lambda v: "<0.001" if v < 0.001 else f"{v:.3f}")
     dirn = direction_vs_consensus(df)
@@ -320,7 +320,7 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
         f"the first {settings.min_train_weeks} weeks are training only.",
         "",
         "error = actual - forecast, Bcf. Target = the change as printed on release day (Bloomberg `Actual`).",
-        "`gbm` is blind to consensus; `consensus` is the survey median; `naive_ly` = same week last year; "
+        "`model` (ridge + XGBoost on its residuals) is blind to consensus; `consensus` is the survey median; `naive_ly` = same week last year; "
         "`naive_trend` = naive_ly + mean YoY gap of the last 4 released reports.",
         "",
         "Safeguards: (1) point-in-time features, every input published strictly before release "
@@ -331,10 +331,10 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
         "## RMSE by season", "", _fmt_table(by_season), "",
         "## RMSE by year", "", _fmt_table(by_year), "",
         "## Is the gap significant? (Diebold-Mariano, squared error, Newey-West 4 lags)", "",
-        "mean_d < 0 means gbm is more accurate than the comparison.", "",
+        "mean_d < 0 means the model is more accurate than the comparison.", "",
         _fmt_table(dm), "",
-        "## When gbm disagrees with consensus, does it call the surprise direction?", "",
-        f"sign(gbm - consensus) vs sign(actual - consensus): {dirn['hits']}/{dirn['n']} = "
+        "## When the model disagrees with consensus, does it call the surprise direction?", "",
+        f"sign(model - consensus) vs sign(actual - consensus): {dirn['hits']}/{dirn['n']} = "
         f"{dirn['hit_rate']:.1%}, one-sided binomial p vs 50% = {dirn['p_vs_coin']:.3f}.",
         "",
     ])

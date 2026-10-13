@@ -34,24 +34,25 @@ class Driver:
 
 
 DRIVERS: list[Driver] = [
-    Driver("Weather (degree days)", "NOAA GHCN-Daily, 50 metro airports, population-weighted, gas days Fri-Thu",
+    Driver("Weather (degree days)", "NOAA GHCN-Daily, 50 metro airports, population-weighted, gas days Fri-Thu; "
+           "weekly totals, extreme day, last week's weather",
            "free API", "daily", "2009 on", "day + 3 days", "model",
            ("hdd_", "cdd_"), "weather + storage history + calendar",
-           "base step: RMSE 17.1 with storage history and calendar; gas-day week alone cut 18.0 → 16.6"),
+           "base step: RMSE 14.9 with storage history and calendar; gas-day week alone cut 18.0 → 16.6 (XGBoost era)"),
     Driver("Storage history", "Bloomberg as-printed actual (+ EIA weekly for weeks the export lacks); EIA first-reported levels",
            "licensed (local) + free", "weekly", "2003 on (levels 2010 on)", "previous release time", "model",
            ("prev_change", "ly_change", "level_"), "weather + storage history + calendar"),
-    Driver("Calendar", "week of year (sin/cos)", "derived", "weekly", "all", "known in advance", "model",
-           ("woy_",), "weather + storage history + calendar"),
+    Driver("Calendar", "week of year (sin/cos), holiday-week flag", "derived", "weekly", "all", "known in advance",
+           "model", ("woy_", "holiday_"), "weather + storage history + calendar"),
     Driver("Pipeline storage flows", "Williams Transco public OAC CSV, POST cycle, 6 storage connections (South Central)",
            "free API", "daily", "2015 on", "row's own posting time; weeks with late re-posts blank", "model",
-           ("flow_",), "+ Transco storage flows", "16.6 (from 17.1), DM p = 0.013"),
+           ("flow_",), "+ Transco storage flows", "14.3 (from 14.9), DM p = 0.005"),
     Driver("Power burn", "EIA-930 daily gas-fired generation (EIA API), × 7.5 MMBtu/MWh",
            "free API", "daily", "2019 on", "day + 2 days (latest vintage; grid operators revise)", "model",
-           ("power_",), "+ power burn (EIA-930)", "16.5 (from 16.6), DM p = 0.51; since 2019 15.5 → 15.1 (p = 0.12)"),
+           ("power_",), "+ power burn (EIA-930)", "14.2 (from 14.3), DM p = 0.45; since 2019 13.8 → 13.7 (p = 0.66)"),
     Driver("EIA monthly outlook", "EIA STEO archive workbooks: production, net imports, LNG, sector demand, storage balance",
            "free file", "monthly (each release)", "2010 on (202 releases)", "EIA completion date + 7 days", "model",
-           ("steo_",), "+ EIA monthly outlook (STEO)", "15.6 (from 16.5), DM p = 0.001"),
+           ("steo_",), "+ EIA monthly outlook (STEO)", "13.0 (from 14.2), DM p = 0.004"),
     Driver("Live weather fill", "NOAA CPC population-weighted degree days", "free file", "daily", "current year",
            "used only for days after GHCN's last day", "live-only", (),
            measured="lets the brief forecast when GHCN runs 4+ days late"),
@@ -68,7 +69,7 @@ DRIVERS: list[Driver] = [
            measured="superseded by STEO (fresher, point-in-time); no loss"),
     Driver("Futures-price features", "Databento daily NG: front level, 2nd-front spread, 5/20-day returns",
            "licensed (local)", "daily", "2010-06 on", "close before release", "dropped", ("ng_",),
-           measured="RMSE 15.6 → 15.6, 2019+ 14.6 → 14.5: no gain"),
+           measured="no gain (RMSE 15.6 → 15.6 with the XGBoost model; 2019+ 14.6 → 14.5)"),
 ]
 
 

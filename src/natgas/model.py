@@ -10,7 +10,16 @@ sample to earn its place:
                                  up structural shifts such as higher
                                  production or new LNG capacity.
   3. XGBoost                     weather + supply + storage-state features
-                                 -> storage change
+                                 -> storage change (kept as a comparison model)
+  4. hybrid (the main model)     ridge regression first, then shallow XGBoost
+                                 trees fitted to what ridge missed. Ridge carries
+                                 the big, roughly linear weather effect and can
+                                 extrapolate to record-cold weeks (trees can't go
+                                 beyond the training range: in the coldest 5% of
+                                 weeks plain XGBoost under-forecast withdrawals by
+                                 ~15 Bcf); the trees learn only the leftovers.
+                                 Chosen 2026-10-13 on 2013-2018 only, then scored on
+                                 unseen 2019-2026: RMSE 12.9 vs 14.4 for XGBoost.
 
 The main model is BLIND to consensus. Consensus is the benchmark it is
 scored against in the backtest (``pit.assert_no_target_leak`` enforces this).
@@ -55,7 +64,13 @@ GBM_PARAMS = dict(
     min_child_weight=5, reg_lambda=1.0, seed=0, nthread=1,
 )
 GBM_ROUNDS = 400
-MODELS = ["naive_ly", "naive_trend", "gbm"]
+MODELS = ["naive_ly", "naive_trend", "model"]
+RIDGE_ALPHA = 10.0
+RIDGE_MIN_OBS = 52        # a feature enters ridge only with a year of non-missing training data
+RIDGE_CLIP = 6.0          # standardized test values clipped so a value far outside training can't explode
+SEASON_INTERACT = ["hdd_l48", "cdd_l48", "hdd_l48_yoy", "cdd_l48_yoy"]
+HYBRID_TREE_PARAMS = dict(GBM_PARAMS, max_depth=2, eta=0.03)
+HYBRID_TREE_ROUNDS = 300
 # The model may not forecast a week without these. XGBoost would happily route NaN down a default
 # branch and return a number (it returned -308 Bcf for a week missing its last day of weather).
 REQUIRED_INPUTS = ["hdd_l48", "cdd_l48"]
@@ -123,33 +138,94 @@ def predict_gbm(booster, X: pd.DataFrame) -> np.ndarray:
     return booster.predict(xgb.DMatrix(X))
 
 
+class Ridge:
+    """Standardized ridge regression with winter interactions, robust to missing features.
+
+    Fit on the training window only: features with < RIDGE_MIN_OBS observations are dropped,
+    gaps are filled with the training median plus a missing-value flag, and test values are
+    clipped to +-RIDGE_CLIP standard deviations.
+    """
+
+    def fit(self, X: pd.DataFrame, y, winter, X_test: pd.DataFrame | None = None) -> "Ridge":
+        Z = self._expand(X, winter)
+        self.keep = [c for c in Z.columns if Z[c].notna().sum() >= RIDGE_MIN_OBS]
+        Z = Z[self.keep]
+        test_na = self._expand(X_test, np.zeros(len(X_test)))[self.keep].isna().any() if X_test is not None else False
+        self.flags = [c for c in self.keep if Z[c].isna().any() or (X_test is not None and test_na[c])]
+        self.med = Z.median()
+        A = self._fill(Z)
+        self.mu, sd = A.mean(), A.std()
+        self.sd = sd.where(sd > 1e-9, 1.0)
+        A = (A - self.mu) / self.sd
+        Am = np.column_stack([np.ones(len(A)), A.values])
+        pen = RIDGE_ALPHA * np.eye(Am.shape[1])
+        pen[0, 0] = 0.0  # intercept not penalized
+        self.beta = np.linalg.solve(Am.T @ Am + pen, Am.T @ np.asarray(y, dtype=float))
+        self.fitted = Am @ self.beta
+        return self
+
+    def predict(self, X: pd.DataFrame, winter) -> np.ndarray:
+        B = ((self._fill(self._expand(X, winter)[self.keep]) - self.mu) / self.sd).clip(-RIDGE_CLIP, RIDGE_CLIP)
+        return np.column_stack([np.ones(len(B)), B.values]) @ self.beta
+
+    @staticmethod
+    def _expand(X: pd.DataFrame, winter) -> pd.DataFrame:
+        Z = X.copy()
+        for c in SEASON_INTERACT:
+            if c in Z:
+                Z[f"{c}_x_winter"] = Z[c] * np.asarray(winter, dtype=float)
+        return Z
+
+    def _fill(self, Z: pd.DataFrame) -> pd.DataFrame:
+        out = Z.fillna(self.med).fillna(0.0)
+        for c in self.flags:
+            out[f"{c}_na"] = Z[c].isna().astype(float)
+        return out
+
+
+def is_winter(week_ending: pd.Series) -> np.ndarray:
+    return week_ending.dt.month.isin([11, 12, 1, 2, 3]).to_numpy(dtype=float)
+
+
 def walk_forward_forecast(
     features: pd.DataFrame, feature_cols: list[str], min_train_weeks: int = 156,
-    params: dict | None = None, rounds: int = GBM_ROUNDS,
+    params: dict | None = None, rounds: int | None = None, kind: str = "hybrid",
 ) -> pd.DataFrame:
     """Retrain every week on all reports released before it, predict that week.
 
-    Returns week_ending, release_at, gbm, n_train (rows before the first
-    scored week are absent).
+    ``kind``: "hybrid" (main model: ridge + trees on its residuals) or "gbm" (plain XGBoost).
+    ``params``/``rounds`` override the tree settings (tests use small, fast ones).
+    Returns week_ending, release_at, model, n_train (rows before the first scored week are absent).
     """
+    if kind not in ("hybrid", "gbm"):
+        raise ValueError(f"unknown model kind {kind!r}")
     pit.assert_no_target_leak(feature_cols)
     f = features.reset_index(drop=True)
+    winter = is_winter(f["week_ending"])
     rows = []
     for train_idx, test_idx in walk_forward_splits(f["release_at"], min_train_weeks):
         train = f.iloc[train_idx]
-        train = train[train["target_bcf"].notna()]
-        m = fit_gbm(train[feature_cols], train["target_bcf"], params, rounds)
-        test = f.iloc[test_idx]
-        for (_, row), pred in zip(test.iterrows(), predict_gbm(m, test[feature_cols])):
+        keep = train["target_bcf"].notna().to_numpy()
+        train, w_tr = train[keep], winter[train_idx][keep]
+        test, w_te = f.iloc[test_idx], winter[test_idx]
+        y = train["target_bcf"]
+        if kind == "gbm":
+            pred = predict_gbm(fit_gbm(train[feature_cols], y, params, rounds or GBM_ROUNDS), test[feature_cols])
+        else:
+            ridge = Ridge().fit(train[feature_cols], y, w_tr, X_test=test[feature_cols])
+            trees = fit_gbm(train[feature_cols], pd.Series(y.to_numpy() - ridge.fitted),
+                            params or HYBRID_TREE_PARAMS, rounds or HYBRID_TREE_ROUNDS)
+            pred = ridge.predict(test[feature_cols], w_te) + predict_gbm(trees, test[feature_cols])
+        for (_, row), p in zip(test.iterrows(), pred):
             rows.append({"week_ending": row["week_ending"], "release_at": row["release_at"],
-                         "gbm": float(pred), "n_train": len(train)})
+                         "model": float(p), "n_train": len(train)})
     return pd.DataFrame(rows)
 
 
 def run(settings: Settings) -> pd.DataFrame:
     """Stage entry point: writes data/processed/forecasts.parquet.
 
-    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend, gbm, n_train.
+    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend, model (the hybrid), n_train.
     The naive baselines use the whole printed history (2003 on), which is all
     information from before each release.
     """
@@ -166,9 +242,9 @@ def run(settings: Settings) -> pd.DataFrame:
     out = out.merge(wf.drop(columns="release_at"), on="week_ending", how="left")
     incomplete = features[REQUIRED_INPUTS].isna().any(axis=1).values
     if incomplete.any():
-        log.warning("no gbm forecast for %d week(s) missing %s: %s", incomplete.sum(), REQUIRED_INPUTS,
+        log.warning("no model forecast for %d week(s) missing %s: %s", incomplete.sum(), REQUIRED_INPUTS,
                     [str(w.date()) for w in out.loc[incomplete, "week_ending"]])
-        out.loc[incomplete, "gbm"] = np.nan
+        out.loc[incomplete, "model"] = np.nan
     out.to_parquet(d / "forecasts.parquet", index=False)
-    log.info("wrote forecasts.parquet (%d rows, %d scored by gbm)", len(out), out["gbm"].notna().sum())
+    log.info("wrote forecasts.parquet (%d rows, %d scored by the model)", len(out), out["model"].notna().sum())
     return out

@@ -251,7 +251,23 @@ def _weather_wide(daily_dd: pd.DataFrame) -> pd.DataFrame:
     ly = wide.set_index("week_ending")[["hdd_l48", "cdd_l48"]]
     for c in ("hdd_l48", "cdd_l48"):
         wide[f"{c}_yoy"] = wide[c] - wide["week_ending"].sub(YEAR).map(ly[c]).values
-    return wide
+        # last week's weather: already observed and published before this week's release
+        wide[f"{c}_prevwk"] = wide["week_ending"].sub(WEEK).map(ly[c]).values
+    # the week's most extreme day: demand responds more than linearly to a cold snap or heat wave
+    l48 = daily_dd[daily_dd["region"] == "Lower 48"].assign(week_ending=lambda x: storage_week_ending(x["date"]))
+    ext = l48.groupby("week_ending").agg(hdd_max_day=("hdd", "max"), cdd_max_day=("cdd", "max"), n=("date", "nunique"))
+    ext.loc[ext["n"] < DAYS_PER_STORAGE_WEEK, ["hdd_max_day", "cdd_max_day"]] = np.nan
+    return wide.merge(ext[["hdd_max_day", "cdd_max_day"]].reset_index(), on="week_ending", how="left")
+
+
+def holiday_week(week_ending: pd.Series) -> pd.Series:
+    """1 if the storage week's gas days (Fri-Thu) include Christmas, New Year's Day, July 4 or Thanksgiving."""
+    def one(w):
+        days = pd.date_range(w - WEEK, w - pd.Timedelta(days=1))
+        nov1 = pd.Timestamp(w.year, 11, 1)
+        thanksgiving = nov1 + pd.Timedelta(days=(3 - nov1.weekday()) % 7 + 21)  # 4th Thursday of November
+        return int(any(d.strftime("%m-%d") in {"12-25", "01-01", "07-04"} or d == thanksgiving for d in days))
+    return week_ending.map(one)
 
 
 def _monthly_with_yoy(df: pd.DataFrame, col: str) -> pd.DataFrame:
@@ -398,6 +414,7 @@ def assemble_features(
         t = steo_features(t, steo_vintages)
 
     # calendar
+    t["holiday_week"] = holiday_week(t["week_ending"])
     doy = t["week_ending"].dt.dayofyear
     t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
     t["woy_cos"] = np.cos(2 * np.pi * doy / 365.25)
