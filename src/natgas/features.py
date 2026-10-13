@@ -1,7 +1,7 @@
 """Stage 2: features. Align everything to the weekly report, point-in-time.
 
 Unit of analysis: one row per EIA storage report, keyed by ``week_ending``
-(the Friday that closes the Sat-Fri storage week) and ``release_at`` (when
+(the Friday that closes the storage week of gas days Fri-Thu) and ``release_at`` (when
 the number became public, normally the following Thursday 10:30 ET).
 
 Key timing insight: the report covers a week that is already over. By
@@ -98,22 +98,6 @@ def weekly_degree_days(daily_dd: pd.DataFrame) -> pd.DataFrame:
     partial = wk["n_days"] < DAYS_PER_STORAGE_WEEK
     wk.loc[partial, ["hdd", "cdd", "tavg_f"]] = float("nan")
     return wk
-
-
-def storage_change_latest_vintage(storage_weekly: pd.DataFrame) -> pd.DataFrame:
-    """Week-over-week change in working gas per region, from TODAY'S (revised) levels.
-
-    Good for exploration, NOT for the model target or the surprise: about
-    15% of weeks since 2020 were revised after release, so these changes
-    are not always the number the market saw. Use ``build_target`` for that.
-    A change is NaN where the prior week is missing (gap != 7 days).
-    """
-    df = storage_weekly.sort_values(["region", "week_ending"]).copy()
-    g = df.groupby("region")
-    df["change_bcf"] = g["working_gas_bcf"].diff()
-    gap = g["week_ending"].diff()
-    df.loc[gap != pd.Timedelta(days=7), "change_bcf"] = float("nan")
-    return df
 
 
 # ---------------------------------------------------------------------------

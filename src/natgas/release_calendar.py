@@ -1,7 +1,7 @@
 """The EIA release calendar: the anchor for every point-in-time decision.
 
 The Weekly Natural Gas Storage Report (WNGSR) for the storage week ending on
-Friday F (Saturday through Friday) is normally published the following
+Friday F (gas days Fri F-7 through Thu F-1) is normally published the following
 Thursday, F + 6 days, at 10:30 a.m. Eastern. That release timestamp answers
 two questions for each report:
 
