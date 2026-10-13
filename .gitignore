@@ -6,7 +6,7 @@ data/raw/*
 !data/raw/.gitkeep
 !data/raw/manual/
 # Bloomberg consensus export: licensed data, keep local only (see README, "Consensus data")
-data/raw/manual/eia_consensus.xlsx
+data/raw/manual/*.xlsx
 data/processed/*
 !data/processed/.gitkeep
 reports/*

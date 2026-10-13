@@ -71,6 +71,12 @@ RIDGE_CLIP = 6.0          # standardized test values clipped so a value far outs
 SEASON_INTERACT = ["hdd_l48", "cdd_l48", "hdd_l48_yoy", "cdd_l48_yoy"]
 HYBRID_TREE_PARAMS = dict(GBM_PARAMS, max_depth=2, eta=0.03)
 HYBRID_TREE_ROUNDS = 300
+# Recent-error correction: forecast += LAMBDA * EWMA(misses of reports released earlier), half-life in weeks.
+# The model's own misses persist (lag-1 autocorrelation 0.21): slow, unseen supply/demand shifts. Chosen
+# 2026-10-13 on 2013-2018 from lambda {0,.25,.5,.75,1} x half-life {1,2,4,8}; improved both 2013-18
+# (12.97 -> 12.67) and 2019-26 (12.96 -> 12.24, DM p = 0.006).
+CORRECTION_LAMBDA = 0.5
+CORRECTION_HALFLIFE_WEEKS = 2.0
 # The model may not forecast a week without these. XGBoost would happily route NaN down a default
 # branch and return a number (it returned -308 Bcf for a week missing its last day of weather).
 REQUIRED_INPUTS = ["hdd_l48", "cdd_l48"]
@@ -222,10 +228,32 @@ def walk_forward_forecast(
     return pd.DataFrame(rows)
 
 
+def recent_error_correction(fc: pd.DataFrame, raw_col: str = "model_raw", lam: float = CORRECTION_LAMBDA,
+                            halflife: float = CORRECTION_HALFLIFE_WEEKS) -> pd.Series:
+    """For each week: lam x exponentially weighted mean of the raw model's misses on reports released
+    strictly before this week's release. Point-in-time by construction: a miss is only known once its
+    report is out, and reports released at the same moment (2023-11-16) never see each other.
+    Returns the correction (0 where no earlier miss exists), aligned with ``fc``.
+    """
+    order = fc.sort_values("release_at")
+    miss = (order["actual_bcf"] - order[raw_col]).to_numpy()
+    rel = order["release_at"].to_numpy()
+    decay = 0.5 ** (1.0 / halflife)
+    out, ew, wsum, j = np.zeros(len(order)), 0.0, 0.0, 0
+    for i in range(len(order)):
+        while j < len(order) and rel[j] < rel[i]:  # fold in every report released before this one
+            if not np.isnan(miss[j]):
+                ew, wsum = decay * ew + miss[j], decay * wsum + 1.0
+            j += 1
+        out[i] = lam * ew / wsum if wsum > 0 else 0.0
+    return pd.Series(out, index=order.index).reindex(fc.index)
+
+
 def run(settings: Settings) -> pd.DataFrame:
     """Stage entry point: writes data/processed/forecasts.parquet.
 
-    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend, model (the hybrid), n_train.
+    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend, model_raw (the hybrid),
+    correction (recent-error correction), model (= model_raw + correction, the main forecast), n_train.
     The naive baselines use the whole printed history (2003 on), which is all
     information from before each release.
     """
@@ -239,12 +267,14 @@ def run(settings: Settings) -> pd.DataFrame:
     out = features[["week_ending", "release_at", "target_bcf"]].rename(columns={"target_bcf": "actual_bcf"})
     for name, fc in (("naive_ly", naive_same_week_last_year(history)), ("naive_trend", naive_with_trend(history))):
         out = out.merge(fc.rename(columns={"forecast_bcf": name}), on="week_ending", how="left")
-    out = out.merge(wf.drop(columns="release_at"), on="week_ending", how="left")
+    out = out.merge(wf.drop(columns="release_at").rename(columns={"model": "model_raw"}), on="week_ending", how="left")
+    out["correction"] = recent_error_correction(out)
+    out["model"] = out["model_raw"] + out["correction"]  # the main forecast: hybrid + recent-error correction
     incomplete = features[REQUIRED_INPUTS].isna().any(axis=1).values
     if incomplete.any():
         log.warning("no model forecast for %d week(s) missing %s: %s", incomplete.sum(), REQUIRED_INPUTS,
                     [str(w.date()) for w in out.loc[incomplete, "week_ending"]])
-        out.loc[incomplete, "model"] = np.nan
+        out.loc[incomplete, ["model_raw", "model"]] = np.nan
     out.to_parquet(d / "forecasts.parquet", index=False)
     log.info("wrote forecasts.parquet (%d rows, %d scored by the model)", len(out), out["model"].notna().sum())
     return out

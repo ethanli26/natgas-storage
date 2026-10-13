@@ -210,3 +210,16 @@ def test_hand_written_ridge_matches_scikit_learn():
     sk = make_pipeline(SimpleImputer(strategy="median", add_indicator=True), StandardScaler(),
                        SkRidge(alpha=model.RIDGE_ALPHA)).fit(Z(Xtr, wtr), ytr).predict(Z(Xte, wte))
     assert np.max(np.abs(ours - sk)) < 0.05
+
+
+def test_error_correction_uses_only_earlier_releases():
+    rel = pd.to_datetime(["2023-11-02 10:30", "2023-11-09 10:30", "2023-11-16 10:30", "2023-11-16 10:30",
+                          "2023-11-22 12:00"]).tz_localize(ET)
+    fc = pd.DataFrame({"release_at": rel, "actual_bcf": [10.0, 10.0, 10.0, 10.0, np.nan],
+                       "model_raw": [0.0, 0.0, 0.0, 0.0, 0.0]})  # raw model misses by +10 every week
+    c = model.recent_error_correction(fc, lam=0.5, halflife=2.0)
+    assert c.iloc[0] == 0.0                     # nothing released before the first week
+    assert c.iloc[2] == c.iloc[3]               # the two 2023-11-16 reports don't see each other
+    assert c.iloc[4] == pytest.approx(5.0)      # half of a steady +10 miss
+    fc2 = fc.copy(); fc2.loc[3, "actual_bcf"] = 999.0
+    assert model.recent_error_correction(fc2).iloc[:4].equals(c.iloc[:4])  # a later miss can't change earlier weeks

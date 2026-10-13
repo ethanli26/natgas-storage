@@ -134,7 +134,7 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
     model_txt = f"**{fc['model']:+.0f}**" if pd.notna(fc.get("model")) else "not ready (inputs incomplete, see Data status)"
     cons_txt = f"{consensus_now:+.0f}" if pd.notna(consensus_now) else "not out yet (survey usually lands Wednesday; re-export from Bloomberg)"
     lines += ["| forecast | value |", "|---|---|",
-              f"| model (XGBoost, blind to consensus) | {model_txt} |",
+              f"| model (ridge + XGBoost on residuals + recent-error correction, blind to consensus) | {model_txt} |",
               f"| consensus (survey median) | {cons_txt} |",
               f"| same week last year | {fc['naive_ly']:+.0f} |",
               f"| same week last year + trend | {fc['naive_trend']:+.0f} |"]
