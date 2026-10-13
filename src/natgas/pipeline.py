@@ -7,6 +7,7 @@
     python -m natgas.pipeline brief
     python -m natgas.pipeline all          # every stage in order
     python -m natgas.pipeline ablation     # on demand: what each data source adds (reports/ablation.md)
+    python -m natgas.pipeline drivers      # every data source, its point-in-time rule and measured value
 
 Each stage reads only files written by earlier stages (data/processed/) and
 writes its own outputs. No stage calls back into an earlier one. So any
@@ -19,7 +20,7 @@ import argparse
 import logging
 import sys
 
-from natgas import ablation, backtest, features, model, output
+from natgas import ablation, backtest, drivers, features, model, output
 from natgas.config import load_settings
 from natgas.ingest import cpc, eia, manual, noaa, pipelines, steo
 
@@ -45,7 +46,7 @@ def run_ingest(settings, source: str = "all", refresh: bool = False) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m natgas.pipeline", description=__doc__.split("\n")[0])
-    parser.add_argument("stage", choices=[*STAGES, "all", "ablation"])
+    parser.add_argument("stage", choices=[*STAGES, "all", "ablation", "drivers"])
     parser.add_argument("--source", choices=["eia", "noaa", "cpc", "manual", "pipelines", "steo", "all"], default="all", help="ingest only")
     parser.add_argument("--refresh", action="store_true", help="ignore cached raw downloads")
     parser.add_argument("--config", default=None, help="path to a config .toml (default config/config.toml)")
@@ -61,6 +62,7 @@ def main(argv: list[str] | None = None) -> int:
         "backtest": lambda: backtest.run(settings),
         "brief": lambda: output.run(settings),
         "ablation": lambda: ablation.run(settings),  # on demand only (~10-15 min), not part of "all"
+        "drivers": lambda: drivers.run(settings),    # print the driver registry
     }
     for stage in STAGES if args.stage == "all" else [args.stage]:
         log.info("=== stage: %s", stage)

@@ -21,29 +21,21 @@ import logging
 import numpy as np
 import pandas as pd
 
-from natgas import model
+from natgas import drivers, model
 from natgas.backtest import _fmt_table, diebold_mariano
 from natgas.config import Settings
 from natgas.features import feature_columns
 
 log = logging.getLogger(__name__)
 
-# (step label, predicate on a feature name). Each step adds its group to every earlier one.
-LADDER = [
-    ("weather + storage history + calendar",
-     lambda c: c.startswith(("hdd_", "cdd_", "prev_change", "ly_change", "level_", "woy_"))),
-    ("+ Transco storage flows", lambda c: c.startswith("flow_")),
-    ("+ power burn (EIA-930)", lambda c: c.startswith("power_")),
-    ("+ EIA monthly outlook (STEO)", lambda c: c.startswith("steo_")),
-]
 WINDOWS = {"all weeks": None, "2019 on": "2019-01-01"}
 
 
 def ladder_columns(cols: list[str]) -> list[tuple[str, list[str]]]:
     """Cumulative feature lists for each ladder step; any column not in a group is reported, not silently used."""
     steps, used = [], []
-    for label, pred in LADDER:
-        used = used + [c for c in cols if pred(c) and c not in used]
+    for label, prefixes in drivers.ladder():  # step order and groups come from the driver registry
+        used = used + [c for c in cols if c.startswith(prefixes) and c not in used]
         steps.append((label, list(used)))
     leftover = sorted(set(cols) - set(used))
     if leftover:

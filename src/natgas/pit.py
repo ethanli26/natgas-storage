@@ -78,6 +78,8 @@ def asof_before(
     """
     r = right.rename(columns={c: f"{prefix}{c}" for c in right.columns if c != by})
     rt = f"{prefix}{right_time}"
+    if r[rt].dtype != left[left_time].dtype:  # e.g. datetime64[s] vs [ns]: merge_asof refuses mixed units
+        r[rt] = r[rt].astype(left[left_time].dtype)
     out = pd.merge_asof(
         left.sort_values(left_time),
         r.sort_values(rt),
