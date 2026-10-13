@@ -36,7 +36,9 @@ def ladder_columns(cols: list[str]) -> list[tuple[str, list[str]]]:
     steps, used = [], []
     for label, prefixes in drivers.ladder():  # step order and groups come from the driver registry
         used = used + [c for c in cols if c.startswith(prefixes) and c not in used]
-        steps.append((label, list(used)))
+        # keep the feature table's column order: XGBoost samples columns per tree, so order changes the trees,
+        # and the last step must be exactly the main model
+        steps.append((label, [c for c in cols if c in set(used)]))
     leftover = sorted(set(cols) - set(used))
     if leftover:
         log.warning("features not in any ablation group (excluded from the ladder): %s", leftover)
