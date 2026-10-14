@@ -316,7 +316,7 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
         "# Forecast accuracy: model vs consensus vs seasonal naive",
         "",
         f"Scored weeks: {len(df)} (week ending {df['week_ending'].min().date()} to {df['week_ending'].max().date()}), "
-        f"the weeks where every forecast exists. Sample starts {settings.model_sample_start} (PLACEHOLDER start); "
+        f"the weeks where every forecast exists. Sample starts {settings.model_sample_start}; "
         f"the first {settings.min_train_weeks} weeks are training only.",
         "",
         "error = actual - forecast, Bcf. Target = the change as printed on release day (Bloomberg `Actual`).",
