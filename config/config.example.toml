@@ -44,6 +44,7 @@ cache_max_age_hours = 12
 # Public pipeline postings (scheduled flows at storage meter points), see ingest/pipelines.py.
 storage_points_file = "config/storage_points.csv"
 start_date = "2015-01-01"    # Transco keeps POST-cycle history back to at least 2015
+northern_start_date = "2016-04-01"   # Northern Natural Gas Final A.M. reports exist from this gas day
 
 [databento]
 # Optional, licensed (not redistributable): 1-minute NG futures bars around each release, from a

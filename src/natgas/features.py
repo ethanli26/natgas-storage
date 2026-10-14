@@ -47,6 +47,7 @@ from natgas.config import Settings
 from natgas.release_calendar import ET, STANDARD_RELEASE_OFFSET
 
 DAYS_PER_STORAGE_WEEK = 7
+MMBTU_PER_BCF = 1.037e6  # ~1,037 Btu per cubic foot of pipeline gas
 WEEK = pd.Timedelta(days=7)
 YEAR = pd.Timedelta(days=364)  # same storage week last year (keeps the Friday)
 WEATHER_REGIONS = {
@@ -301,6 +302,22 @@ def weekly_power_burn(power_daily: pd.DataFrame, region: str = "US48") -> pd.Dat
     return wk.drop(columns="n").reset_index()
 
 
+def weekly_northern_storage(nng_daily: pd.DataFrame, releases: pd.DataFrame) -> pd.DataFrame:
+    """Northern Natural Gas net scheduled storage injection (system area, Final A.M.), summed over each storage week.
+
+    Same strict rule as the Transco flows: a week gets a value only if all 7 gas days exist and were posted
+    strictly before that week's release; otherwise NaN (never zero; model.run falls back to the baseline).
+    Returns week_ending, nng_net_bcf, nng_available_at.
+    """
+    d = nng_daily.assign(week_ending=storage_week_ending(nng_daily["gas_day"])).merge(releases, on="week_ending")
+    d = d[d["available_at"] < d["release_at"]]
+    wk = d.groupby("week_ending").agg(net_mmbtu=("net_mmbtu", "sum"), n=("gas_day", "nunique"),
+                                      nng_available_at=("available_at", "max"))
+    wk = wk[wk["n"] == DAYS_PER_STORAGE_WEEK]
+    wk["nng_net_bcf"] = wk["net_mmbtu"] / MMBTU_PER_BCF
+    return wk[["nng_net_bcf", "nng_available_at"]].reset_index()
+
+
 STEO_FEATURES = ["dry_production", "net_imports", "lng_exports", "power", "industrial", "rescomm", "net_withdrawals"]
 
 
@@ -335,6 +352,7 @@ def assemble_features(
     pipeline_flows: pd.DataFrame | None = None,
     power_daily: pd.DataFrame | None = None,
     steo_vintages: pd.DataFrame | None = None,
+    northern_daily: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Pure builder: one row per report week with target_bcf and point-in-time features.
 
@@ -349,6 +367,8 @@ def assemble_features(
       power     (optional) gas burned for power (EIA-930), weekly total and change vs last year
       steo      (optional) EIA's monthly supply/demand estimates (STEO), latest release before the report
       calendar  week of year as sin/cos
+      northern  (optional) Northern Natural Gas net scheduled storage, weeks fully posted before release
+                (added last: XGBoost samples columns per tree, so column order is part of the model)
     """
     t = target.copy()
     if sample_start is not None:
@@ -403,6 +423,10 @@ def assemble_features(
     t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
     t["woy_cos"] = np.cos(2 * np.pi * doy / 365.25)
 
+    # Northern Natural Gas storage schedules (2016-04 on)
+    if northern_daily is not None and len(northern_daily):
+        t = t.merge(weekly_northern_storage(northern_daily, full[["week_ending", "release_at"]]), on="week_ending", how="left")
+
     t = t.sort_values("release_at").reset_index(drop=True)
     pit.assert_no_lookahead(t, [c for c in t.columns if c.endswith("available_at")], "release_at", context="feature table")
     pit.assert_no_target_leak(feature_columns(t))
@@ -442,6 +466,7 @@ def build_feature_table(settings: Settings) -> pd.DataFrame:
         pipeline_flows=pd.read_parquet(flows_path) if (flows_path := d / "pipeline_storage_daily.parquet").exists() else None,
         power_daily=pd.read_parquet(power_path) if (power_path := d / "eia_power_gas_daily.parquet").exists() else None,
         steo_vintages=pd.read_parquet(steo_path) if (steo_path := d / "eia_steo_vintages.parquet").exists() else None,
+        northern_daily=pd.read_parquet(nng_path) if (nng_path := d / "nng_storage_daily.parquet").exists() else None,
     )
     table.to_parquet(d / "features_weekly.parquet", index=False)
     log.info("wrote features_weekly.parquet (%d rows, %d features, %s to %s)", len(table),

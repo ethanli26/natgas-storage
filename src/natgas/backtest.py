@@ -61,7 +61,7 @@ def forecast_accuracy(forecasts: pd.DataFrame, consensus: pd.DataFrame | None = 
     Only weeks where every forecast exists are kept, so rows are comparable.
     Returns long format: model, group, bucket, n, bias, std, mae, rmse.
     """
-    models = [c for c in ("naive_ly", "naive_trend", "model") if c in forecasts]
+    models = [c for c in ("naive_ly", "naive_trend", "baseline", "model") if c in forecasts]
     df = forecasts.copy()
     if consensus is not None:
         df = df.merge(consensus[["week_ending", "consensus"]], on="week_ending", how="left")
@@ -295,9 +295,9 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
     """Markdown: model vs consensus vs naive, overall / by season / by year, plus the two significance tests."""
     acc = forecast_accuracy(forecasts, consensus)
     df = forecasts.merge(consensus[["week_ending", "consensus"]], on="week_ending").dropna(
-        subset=["actual_bcf", "naive_ly", "naive_trend", "model", "consensus"])
-    err = {m: df["actual_bcf"] - df[m] for m in ("model", "consensus", "naive_ly", "naive_trend")}
-    order = ["model", "consensus", "naive_ly", "naive_trend"]
+        subset=["actual_bcf", "naive_ly", "naive_trend", "baseline", "model", "consensus"])
+    err = {m: df["actual_bcf"] - df[m] for m in ("model", "baseline", "consensus", "naive_ly", "naive_trend")}
+    order = ["model", "baseline", "consensus", "naive_ly", "naive_trend"]
 
     def pivot(group, stat):
         t = acc[acc["group"] == group].pivot(index="bucket", columns="model", values=stat)[order]
@@ -308,7 +308,7 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
     by_year = pivot("year", "rmse").merge(
         acc[(acc["group"] == "year") & (acc["model"] == "model")][["bucket", "n"]].rename(columns={"bucket": "year"}), on="year")
     dm = pd.DataFrame([{"comparison": f"model vs {b}", **diebold_mariano(err["model"], err[b])}
-                       for b in ("consensus", "naive_ly", "naive_trend")])
+                       for b in ("baseline", "consensus", "naive_ly", "naive_trend")])
     dm["p"] = dm["p"].map(lambda v: "<0.001" if v < 0.001 else f"{v:.3f}")
     dirn = direction_vs_consensus(df)
 
@@ -320,7 +320,10 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
         f"the first {settings.min_train_weeks} weeks are training only.",
         "",
         "error = actual - forecast, Bcf. Target = the change as printed on release day (Bloomberg `Actual`).",
-        "`model` (ridge + XGBoost on its residuals) is blind to consensus; `consensus` is the survey median; `naive_ly` = same week last year; "
+        "`model` = the official model (ridge with one penalty per feature group + XGBoost on its residuals, with Northern "
+        "Natural Gas storage schedules, + recent-error correction), blind to consensus; `baseline` = the frozen "
+        "pre-Northern model (one ridge penalty, no Northern), kept as the benchmark and the fallback; "
+        "`consensus` is the survey median; `naive_ly` = same week last year; "
         "`naive_trend` = naive_ly + mean YoY gap of the last 4 released reports.",
         "",
         "Safeguards: (1) point-in-time features, every input published strictly before release "

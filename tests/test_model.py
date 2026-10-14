@@ -158,10 +158,11 @@ def test_steo_uses_the_latest_release_before_the_report_only():
 def test_ablation_ladder_is_cumulative_and_reports_leftovers(caplog):
     from natgas.ablation import ladder_columns
 
-    cols = ["hdd_l48", "prev_change_bcf", "woy_sin", "flow_south_central_bcf", "power_burn_bcf", "steo_power", "mystery"]
+    cols = ["hdd_l48", "prev_change_bcf", "woy_sin", "flow_south_central_bcf", "power_burn_bcf", "steo_power",
+            "nng_net_bcf", "mystery"]
     steps = ladder_columns(cols)
-    assert [len(c) for _, c in steps] == [3, 4, 5, 6]          # each step keeps everything before it
-    assert steps[-1][1][-1] == "steo_power"
+    assert [len(c) for _, c in steps] == [3, 4, 5, 6, 7]       # each step keeps everything before it
+    assert steps[-1][1][-1] == "nng_net_bcf"
     assert "mystery" in caplog.text                           # an ungrouped feature is called out, not hidden
 
 
@@ -205,7 +206,7 @@ def test_hand_written_ridge_matches_scikit_learn():
     winter = (rng.uniform(size=300) > 0.5).astype(float)
     Xtr, Xte, ytr, wtr, wte = X.iloc[:250], X.iloc[250:], y[:250], winter[:250], winter[250:]
 
-    ours = model.Ridge().fit(Xtr, ytr, wtr, X_test=Xte).predict(Xte, wte)
+    ours = model.Ridge(model.BASELINE_RIDGE_ALPHAS).fit(Xtr, ytr, wtr, X_test=Xte).predict(Xte, wte)
     Z = lambda D, w: D.assign(hdd_l48_x_winter=D["hdd_l48"] * w, cdd_l48_x_winter=D["cdd_l48"] * w)
     sk = make_pipeline(SimpleImputer(strategy="median", add_indicator=True), StandardScaler(),
                        SkRidge(alpha=model.RIDGE_ALPHA)).fit(Z(Xtr, wtr), ytr).predict(Z(Xte, wte))

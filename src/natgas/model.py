@@ -20,6 +20,13 @@ sample to earn its place:
                                  ~15 Bcf); the trees learn only the leftovers.
                                  Chosen 2026-10-13 on 2013-2018 only, then scored on
                                  unseen 2019-2026: RMSE 12.9 vs 14.4 for XGBoost.
+  5. official = hybrid + Northern Natural Gas storage schedules + one ridge penalty per
+     feature group (weather 3, balance 30, flows 10), plus the recent-error correction.
+     Promoted 2026-10-13 as a recorded exception after repeated experimentation on
+     2019-26 (that period informed many tests, so it is "outside the selection
+     period", not untouched): 2013-18 12.68 -> 12.15, 2019-26 12.24 -> 11.70 RMSE.
+     The pre-Northern model (one penalty of 10, no Northern) is FROZEN as ``baseline``:
+     scored every run, and used as the forecast when a week's Northern data is missing.
 
 The main model is BLIND to consensus. Consensus is the benchmark it is
 scored against in the backtest (``pit.assert_no_target_leak`` enforces this).
@@ -65,8 +72,12 @@ GBM_PARAMS = dict(
 )
 GBM_ROUNDS = 400
 MODELS = ["naive_ly", "naive_trend", "model"]
-RIDGE_ALPHA = 10.0
-RIDGE_MIN_OBS = 52        # a feature enters ridge only with a year of non-missing training data
+RIDGE_ALPHA = 10.0        # the frozen baseline's single penalty (and the scikit-learn cross-check)
+# Penalty per feature group (official model). Chosen 2026-10-13 on 2013-18 only from {3,10,30}^3, a broad plateau
+# (weather 0.3-3 x balance 30-100 all within 0.07 RMSE); frozen before Northern was added.
+RIDGE_GROUP_ALPHAS = {"weather": 3.0, "balance": 30.0, "flows": 10.0}
+BASELINE_RIDGE_ALPHAS = {"weather": RIDGE_ALPHA, "balance": RIDGE_ALPHA, "flows": RIDGE_ALPHA}
+RIDGE_MIN_OBS = 52       # a feature enters ridge only with a year of non-missing training data
 RIDGE_CLIP = 6.0          # standardized test values clipped so a value far outside training can't explode
 SEASON_INTERACT = ["hdd_l48", "cdd_l48", "hdd_l48_yoy", "cdd_l48_yoy"]
 HYBRID_TREE_PARAMS = dict(GBM_PARAMS, max_depth=2, eta=0.03)
@@ -144,13 +155,28 @@ def predict_gbm(booster, X: pd.DataFrame) -> np.ndarray:
     return booster.predict(xgb.DMatrix(X))
 
 
+def ridge_group(col: str) -> str:
+    """Penalty group of a (possibly expanded) ridge column: flows (pipelines, power, Northern), balance
+    (STEO, storage history), else weather (degree days, calendar). Missing flags and winter interactions
+    share their parent's prefix, so they land in the parent's group."""
+    if col.startswith(("flow_", "power_", "nng_")):
+        return "flows"
+    if col.startswith(("steo_", "prev_change", "ly_change", "level_")):
+        return "balance"
+    return "weather"
+
+
 class Ridge:
     """Standardized ridge regression with winter interactions, robust to missing features.
 
     Fit on the training window only: features with < RIDGE_MIN_OBS observations are dropped,
     gaps are filled with the training median plus a missing-value flag, and test values are
-    clipped to +-RIDGE_CLIP standard deviations.
+    clipped to +-RIDGE_CLIP standard deviations. Each column's penalty comes from its group
+    (``ridge_group``); the intercept is not penalized.
     """
+
+    def __init__(self, alphas: dict[str, float] | None = None):
+        self.alphas = alphas or RIDGE_GROUP_ALPHAS
 
     def fit(self, X: pd.DataFrame, y, winter, X_test: pd.DataFrame | None = None) -> "Ridge":
         Z = self._expand(X, winter)
@@ -164,8 +190,7 @@ class Ridge:
         self.sd = sd.where(sd > 1e-9, 1.0)
         A = (A - self.mu) / self.sd
         Am = np.column_stack([np.ones(len(A)), A.values])
-        pen = RIDGE_ALPHA * np.eye(Am.shape[1])
-        pen[0, 0] = 0.0  # intercept not penalized
+        pen = np.diag([0.0] + [self.alphas[ridge_group(c)] for c in A.columns])  # intercept not penalized
         self.beta = np.linalg.solve(Am.T @ Am + pen, Am.T @ np.asarray(y, dtype=float))
         self.fitted = Am @ self.beta
         return self
@@ -196,11 +221,13 @@ def is_winter(week_ending: pd.Series) -> np.ndarray:
 def walk_forward_forecast(
     features: pd.DataFrame, feature_cols: list[str], min_train_weeks: int = 156,
     params: dict | None = None, rounds: int | None = None, kind: str = "hybrid",
+    ridge_alphas: dict[str, float] | None = None,
 ) -> pd.DataFrame:
     """Retrain every week on all reports released before it, predict that week.
 
     ``kind``: "hybrid" (main model: ridge + trees on its residuals) or "gbm" (plain XGBoost).
     ``params``/``rounds`` override the tree settings (tests use small, fast ones).
+    ``ridge_alphas``: penalty per group (default RIDGE_GROUP_ALPHAS; the frozen baseline uses BASELINE_RIDGE_ALPHAS).
     Returns week_ending, release_at, model, n_train (rows before the first scored week are absent).
     """
     if kind not in ("hybrid", "gbm"):
@@ -218,7 +245,7 @@ def walk_forward_forecast(
         if kind == "gbm":
             pred = predict_gbm(fit_gbm(train[feature_cols], y, params, rounds or GBM_ROUNDS), test[feature_cols])
         else:
-            ridge = Ridge().fit(train[feature_cols], y, w_tr, X_test=test[feature_cols])
+            ridge = Ridge(ridge_alphas).fit(train[feature_cols], y, w_tr, X_test=test[feature_cols])
             trees = fit_gbm(train[feature_cols], pd.Series(y.to_numpy() - ridge.fitted),
                             params or HYBRID_TREE_PARAMS, rounds or HYBRID_TREE_ROUNDS)
             pred = ridge.predict(test[feature_cols], w_te) + predict_gbm(trees, test[feature_cols])
@@ -249,32 +276,64 @@ def recent_error_correction(fc: pd.DataFrame, raw_col: str = "model_raw", lam: f
     return pd.Series(out, index=order.index).reindex(fc.index)
 
 
+def apply_northern_fallback(out: pd.DataFrame, features: pd.DataFrame, northern_start: str) -> pd.DataFrame:
+    """model = baseline (model_source "fallback") for weeks whose gas days all fall on or after Northern's start
+    but that have no Northern value (a missing or late gas day). Earlier weeks keep the official model, which
+    was trained and scored with Northern missing there. ``out`` and ``features`` must be row-aligned."""
+    out = out.copy()
+    expected = (features["week_ending"] - pd.Timedelta(days=7) >= pd.Timestamp(northern_start)).to_numpy()
+    missing = features["nng_net_bcf"].isna().to_numpy() if "nng_net_bcf" in features else np.ones(len(features), bool)
+    fallback = expected & missing
+    out["model_source"] = np.where(fallback, "fallback", "main")
+    if fallback.any():
+        log.warning("Northern data missing or late for %d week(s), using the baseline: %s", fallback.sum(),
+                    [str(w.date()) for w in out.loc[fallback, "week_ending"]])
+        out.loc[fallback, "model"] = out.loc[fallback, "baseline"]
+    return out
+
+
+NORTHERN_COLS_PREFIX = "nng_"
+
+
 def run(settings: Settings) -> pd.DataFrame:
     """Stage entry point: writes data/processed/forecasts.parquet.
 
-    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend, model_raw (the hybrid),
-    correction (recent-error correction), model (= model_raw + correction, the main forecast), n_train.
-    The naive baselines use the whole printed history (2003 on), which is all
-    information from before each release.
+    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend,
+      model_raw / correction / model   the official model (hybrid with Northern storage schedules and group
+                                       penalties, + recent-error correction); model = model_raw + correction
+      baseline_raw / baseline          the frozen pre-Northern model (one ridge penalty, no Northern), + correction:
+                                       the benchmark the official model must keep beating, and its fallback
+      model_source                     "main", or "fallback" when a week that should have Northern data lacks it
+                                       (a missing or late gas day): then model = baseline, never Northern = 0
+      n_train
+    The naive baselines use the whole printed history (2003 on), which is all information from before each release.
     """
     d = settings.processed_dir
     features = pd.read_parquet(d / "features_weekly.parquet")
     history = pd.read_parquet(d / "target_weekly.parquet")  # Bloomberg prints + newer EIA prints + pending weeks
     cols = feature_columns(features)
-    log.info("walk-forward: %d weeks, %d features, first %d weeks train-only", len(features), len(cols), settings.min_train_weeks)
+    base_cols = [c for c in cols if not c.startswith(NORTHERN_COLS_PREFIX)]
+    log.info("walk-forward: %d weeks, %d features (baseline %d), first %d weeks train-only",
+             len(features), len(cols), len(base_cols), settings.min_train_weeks)
 
     wf = walk_forward_forecast(features, cols, settings.min_train_weeks)
+    wb = walk_forward_forecast(features, base_cols, settings.min_train_weeks, ridge_alphas=BASELINE_RIDGE_ALPHAS)
     out = features[["week_ending", "release_at", "target_bcf"]].rename(columns={"target_bcf": "actual_bcf"})
     for name, fc in (("naive_ly", naive_same_week_last_year(history)), ("naive_trend", naive_with_trend(history))):
         out = out.merge(fc.rename(columns={"forecast_bcf": name}), on="week_ending", how="left")
     out = out.merge(wf.drop(columns="release_at").rename(columns={"model": "model_raw"}), on="week_ending", how="left")
+    out = out.merge(wb[["week_ending", "model"]].rename(columns={"model": "baseline_raw"}), on="week_ending", how="left")
     out["correction"] = recent_error_correction(out)
-    out["model"] = out["model_raw"] + out["correction"]  # the main forecast: hybrid + recent-error correction
+    out["model"] = out["model_raw"] + out["correction"]  # the official forecast: hybrid + recent-error correction
+    out["baseline"] = out["baseline_raw"] + recent_error_correction(out, raw_col="baseline_raw")
+
+    out = apply_northern_fallback(out, features, settings.northern_start_date)
+
     incomplete = features[REQUIRED_INPUTS].isna().any(axis=1).values
     if incomplete.any():
         log.warning("no model forecast for %d week(s) missing %s: %s", incomplete.sum(), REQUIRED_INPUTS,
                     [str(w.date()) for w in out.loc[incomplete, "week_ending"]])
-        out.loc[incomplete, ["model_raw", "model"]] = np.nan
+        out.loc[incomplete, ["model_raw", "model", "baseline_raw", "baseline"]] = np.nan
     out.to_parquet(d / "forecasts.parquet", index=False)
     log.info("wrote forecasts.parquet (%d rows, %d scored by the model)", len(out), out["model"].notna().sum())
     return out

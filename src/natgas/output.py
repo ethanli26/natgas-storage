@@ -73,6 +73,9 @@ def explain_drivers(row: pd.Series) -> list[str]:
     if pd.notna(row.get("flow_south_central_bcf")):
         out.append(f"Transco storage points (South Central only) showed {row['flow_south_central_bcf']:+.1f} Bcf net injection "
                    "this week. One pipeline, a small slice of the region.")
+    if pd.notna(row.get("nng_net_bcf")):
+        out.append(f"Northern Natural Gas storage (Iowa/Kansas, scheduled, not metered) showed {row['nng_net_bcf']:+.1f} Bcf "
+                   "net injection this week; it tracks the EIA Midwest change closely (corr 0.90).")
     if pd.notna(row.get("power_burn_bcf")):
         out.append(f"Gas burned for power (EIA-930): {row['power_burn_bcf']:.0f} Bcf this week "
                    f"({row['power_burn_yoy_bcf']:+.0f} vs the same week last year).")
@@ -96,7 +99,8 @@ def data_status(row: pd.Series, daily_dd: pd.DataFrame, now: pd.Timestamp) -> pd
                            ("storage level vs 5-yr", "level_available_at", "level_prev_vs_5y_bcf"),
                            ("gas burned for power (EIA-930)", "power_available_at", "power_burn_bcf"),
                            ("EIA monthly outlook (STEO)", "steo_available_at", "steo_dry_production"),
-                           ("Transco storage flows", "flow_available_at", "flow_south_central_bcf")]:
+                           ("Transco storage flows", "flow_available_at", "flow_south_central_bcf"),
+                           ("Northern storage schedules (else baseline)", "nng_available_at", "nng_net_bcf")]:
         rows.append({"input": name, "detail": "", "complete": pd.notna(row.get(val)), "as_of": row.get(col, pd.NaT)})
     st = pd.DataFrame(rows)
     st["before_release"] = st["as_of"].notna() & (st["as_of"] < rel)
@@ -134,12 +138,17 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
     model_txt = f"**{fc['model']:+.0f}**" if pd.notna(fc.get("model")) else "not ready (inputs incomplete, see Data status)"
     cons_txt = f"{consensus_now:+.0f}" if pd.notna(consensus_now) else "not out yet (survey usually lands Wednesday; re-export from Bloomberg)"
     lines += ["| forecast | value |", "|---|---|",
-              f"| model (ridge + XGBoost on residuals + recent-error correction, blind to consensus) | {model_txt} |",
+              f"| model (official: Northern storage schedules + group-penalty ridge + XGBoost on residuals "
+              f"+ recent-error correction, blind to consensus) | {model_txt} |",
+              f"| frozen baseline (pre-Northern model) | "
+              f"{f'{fc.baseline:+.0f}' if pd.notna(fc.get('baseline')) else 'n/a'} |",
               f"| consensus (survey median) | {cons_txt} |",
               f"| same week last year | {fc['naive_ly']:+.0f} |",
               f"| same week last year + trend | {fc['naive_trend']:+.0f} |"]
     if not pending and pd.notna(fc.get("actual_bcf")):
         lines.append(f"| **actual** | **{fc['actual_bcf']:+.0f}** |")
+    if fc.get("model_source") == "fallback":
+        lines += ["", "**Northern storage data missing or late for this week: the model line is the frozen baseline.**"]
     if pd.notna(fc.get("model")) and pd.notna(consensus_now):
         lean = fc["model"] - consensus_now
         lines += ["", f"Model lean vs consensus: **{lean:+.0f} Bcf** (model {'above' if lean > 0 else 'below'} the street)."]
@@ -150,7 +159,7 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
               f"model RMSE {record['rmse_model']:.1f} Bcf vs consensus {record['rmse_consensus']:.1f} Bcf. "
               "Consensus is the better forecast.",
               f"- When the model disagrees with consensus it has called the surprise direction "
-              f"{record['hit_rate']:.0%} of {record['hit_n']} weeks. **Below a coin flip: do not trade the lean.**"]
+              f"{record['hit_rate']:.0%} of {record['hit_n']} weeks. **No better than a coin flip: do not trade the lean.**"]
     if pd.notna(record["slope_pct_per_bcf"]):
         lines.append(f"- Price context: each 1 Bcf of surprise has moved NYMEX front-month futures about "
                      f"{record['slope_pct_per_bcf']:+.2f}% on report day ({record['slope_n']} releases 2015 to 2024-03). "

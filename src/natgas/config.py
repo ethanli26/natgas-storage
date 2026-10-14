@@ -37,6 +37,7 @@ class Settings:
     # pipelines
     storage_points_file: Path
     pipelines_start_date: str
+    northern_start_date: str
     ng_1m_path: Path | None
     # data locations and caching
     start_date: str
@@ -93,6 +94,7 @@ def load_settings(config_path: str | Path | None = None, root: Path = REPO_ROOT)
         weather_lag_days=int(cfg["noaa"]["availability_lag_days"]),
         storage_points_file=p(cfg["pipelines"]["storage_points_file"]),
         pipelines_start_date=cfg["pipelines"]["start_date"],
+        northern_start_date=cfg["pipelines"].get("northern_start_date", "2016-04-01"),
         ng_1m_path=Path(cfg["databento"]["ng_1m_path"]) if cfg.get("databento", {}).get("ng_1m_path") else None,
         start_date=cfg["data"]["start_date"],
         raw_dir=p(cfg["data"]["raw_dir"]),
