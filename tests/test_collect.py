@@ -56,3 +56,8 @@ def test_old_missing_day_is_a_gap_recent_one_is_pending(tmp_path):
     assert line["gaps"] == ["2024-01-10"] and line["pending"] == ["2024-01-15"]
     problems = (tmp_path / "collector" / "problems.log").read_text()
     assert "GAP 2024-01-10" in problems and "ERROR x: boom" in problems
+
+
+def test_egts_old_header_name():
+    old = _csv(_row()).replace(b"Total Scheduled Quantity", b"Total Scheduled Qty")
+    assert egts.parse_csv(old, pd.Timestamp("2024-01-16"))["net_mmbtu"] == -2747261

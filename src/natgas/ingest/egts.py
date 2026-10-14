@@ -95,6 +95,7 @@ def parse_csv(content: bytes, day: pd.Timestamp) -> dict:
     if not head.startswith(b"Posting Date"):
         raise EGTSError(f"{day.date()}: unexpected file start {head[:40]!r}")
     t = pd.read_csv(io.BytesIO(content), dtype=str, encoding="latin1", index_col=False)
+    t = t.rename(columns={"Total Scheduled Qty": "Total Scheduled Quantity"})  # header before ~2026-01-22
     r = t[t["Loc"].str.strip().eq(STORAGE_LOC)]
     if len(r) != 1:
         raise EGTSError(f"{day.date()}: {len(r)} rows for loc {STORAGE_LOC}, expected 1")
