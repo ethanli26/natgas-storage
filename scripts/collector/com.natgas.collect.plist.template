@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- natgas-storage daily collection (collection only). Installed by scripts/collector/install.sh. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.natgas.collect</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>__REPO__/.venv/bin/python</string>
+    <string>-m</string>
+    <string>natgas.collect</string>
+  </array>
+  <key>WorkingDirectory</key><string>__REPO__</string>
+  <!-- 11:05 local (Northern's Final A.M. for yesterday is up by ~08:45 CT) and 23:05 local (EGTS Intraday 3 is
+       up by ~21:40 ET). A run missed while the Mac sleeps fires once on wake; each run also catches up 14 days. -->
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict><key>Hour</key><integer>11</integer><key>Minute</key><integer>5</integer></dict>
+    <dict><key>Hour</key><integer>23</integer><key>Minute</key><integer>5</integer></dict>
+  </array>
+  <key>StandardOutPath</key><string>__REPO__/data/raw/collector/launchd.out.log</string>
+  <key>StandardErrorPath</key><string>__REPO__/data/raw/collector/launchd.err.log</string>
+  <key>ProcessType</key><string>Background</string>
+</dict>
+</plist>
