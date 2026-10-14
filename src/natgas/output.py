@@ -21,7 +21,10 @@ pre-release brief may only quote commentary from week t-1 or earlier.
 """
 from __future__ import annotations
 
+import json
 import logging
+import subprocess
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -195,6 +198,37 @@ def call_local_llm(prompt: str, settings: Settings) -> str:
 # ---------------------------------------------------------------------------
 # stage entry point
 # ---------------------------------------------------------------------------
+def record_live_forecast(settings: Settings, row: pd.Series, fc: pd.Series, now: pd.Timestamp) -> Path | None:
+    """Prospective record for a not-yet-released week: append to records/live_forecasts.csv and save the exact
+    inputs (every feature value and its available_at) to records/<week_ending>/<stamp>.json. records/ is tracked
+    in git, so each forecast is fixed before the number comes out. Returns the JSON path, or None if the week is
+    already released or has no model forecast."""
+    if pd.notna(fc.get("actual_bcf")) or pd.isna(fc.get("model")):
+        return None
+    root = settings.reports_dir.parent / "records"
+    stamp = now.strftime("%Y%m%dT%H%M%S%z")
+    try:
+        commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                                cwd=settings.reports_dir.parent, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = ""
+    keep = ["model", "baseline", "model_source", "model_raw", "correction", "baseline_raw", "naive_ly", "naive_trend"]
+    entry = {"week_ending": str(row["week_ending"].date()), "release_at": str(row["release_at"]),
+             "generated_at": now.isoformat(), "code_commit": commit,
+             **{k: (None if pd.isna(fc.get(k)) else (fc.get(k) if isinstance(fc.get(k), str) else float(fc.get(k))))
+                for k in keep}}
+    inputs = {c: (None if pd.isna(v) else (str(v) if isinstance(v, pd.Timestamp) else float(v)))
+              for c, v in row.items() if c not in ("week_ending", "release_at", "target_bcf", "target_source")}
+    week_dir = root / entry["week_ending"]
+    week_dir.mkdir(parents=True, exist_ok=True)
+    path = week_dir / f"{stamp}.json"
+    path.write_text(json.dumps({**entry, "inputs": inputs}, indent=1, sort_keys=True))
+    log_path = root / "live_forecasts.csv"
+    pd.DataFrame([entry]).to_csv(log_path, mode="a", header=not log_path.exists(), index=False)
+    log.info("recorded live forecast %s (%+.1f Bcf) -> %s", entry["week_ending"], entry["model"], path)
+    return path
+
+
 def run(settings: Settings, now: pd.Timestamp | None = None) -> str:
     """Write reports/brief_<week_ending>.md and return its text."""
     d = settings.processed_dir
@@ -222,4 +256,5 @@ def run(settings: Settings, now: pd.Timestamp | None = None) -> str:
     log.info("wrote %s", path.relative_to(settings.reports_dir.parent))
     if any(row.get(c) is None or pd.isna(row.get(c)) for c in REQUIRED_INPUTS):
         log.warning("brief written without a model forecast: required inputs missing")
+    record_live_forecast(settings, row, fc, now)
     return text

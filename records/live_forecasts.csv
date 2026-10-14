@@ -1,0 +1,2 @@
+week_ending,release_at,generated_at,code_commit,model,baseline,model_source,model_raw,correction,baseline_raw,naive_ly,naive_trend
+2026-10-09,2026-10-15 10:30:00-04:00,2026-10-14T00:01:01.036898-04:00,0705653,83.85924581232463,85.76358430737544,main,85.8745553934889,-2.015309581164273,86.7496607001006,80.0,67.0

@@ -46,3 +46,23 @@ def test_brief_says_not_ready_instead_of_printing_a_number():
            "rmse_consensus": 9.9, "hit_rate": 0.44, "hit_n": 9, "slope_pct_per_bcf": -0.20, "slope_n": 400}
     text = render_brief(row, fc, np.nan, [], st, rec, pd.Timestamp("2026-10-10 12:00", tz=ET))
     assert "not ready" in text and "do not trade the lean" in text and "Incomplete: weather" in text
+
+
+def test_live_forecast_is_recorded_only_before_release(tmp_path):
+    import json
+    from types import SimpleNamespace
+
+    from natgas import output
+
+    settings = SimpleNamespace(reports_dir=tmp_path / "reports")
+    row = pd.Series({"week_ending": pd.Timestamp("2026-10-09"), "release_at": pd.Timestamp("2026-10-15 10:30", tz="America/New_York"),
+                     "target_bcf": float("nan"), "hdd_l48": 12.0, "nng_available_at": pd.Timestamp("2026-10-09 09:41", tz="America/New_York")})
+    fc = pd.Series({"actual_bcf": float("nan"), "model": 83.86, "baseline": 85.76, "model_source": "main"})
+    now = pd.Timestamp("2026-10-13 23:00", tz="America/New_York")
+    path = output.record_live_forecast(settings, row, fc, now)
+    saved = json.loads(path.read_text())
+    assert saved["model"] == 83.86 and saved["inputs"]["hdd_l48"] == 12.0 and saved["model_source"] == "main"
+    assert "target_bcf" not in saved["inputs"]
+    log = pd.read_csv(tmp_path / "records" / "live_forecasts.csv")
+    assert log["week_ending"].tolist() == ["2026-10-09"]
+    assert output.record_live_forecast(settings, row, pd.Series({**fc, "actual_bcf": 80.0}), now) is None  # released: no record
