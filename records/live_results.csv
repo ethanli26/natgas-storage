@@ -1,0 +1,2 @@
+week_ending,release_at,actual_bcf,source,checked_at,model,model_error,baseline,baseline_error,forecast_generated_at
+2026-10-09,2026-10-15 10:30 ET,67,"EIA WNGSR ir.eia.gov/ngs/ngs.html (total 3,567 Bcf; EIA API not yet updated)",2026-10-17,83.9,-16.9,85.8,-18.8,2026-10-14T00:01 ET

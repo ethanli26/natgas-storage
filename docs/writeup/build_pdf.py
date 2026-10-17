@@ -86,16 +86,17 @@ def to_html(md: str) -> str:
     return "\n".join(out)
 
 
-def main():
-    body = to_html((HERE / "writeup.md").read_text())
+def main(src: str = "writeup.md", out: str = "natgas_storage_nowcast_writeup.pdf"):
+    body = to_html((HERE / src).read_text())
     page = f"<!doctype html><html><head><meta charset='utf-8'><title>EIA storage nowcast</title><style>{CSS}</style></head><body>{body}</body></html>"
     html_path = HERE / "writeup.html"
     html_path.write_text(page)
-    pdf = HERE / "natgas_storage_nowcast_writeup.pdf"
+    pdf = HERE / out
     subprocess.run([CHROME, "--headless", "--disable-gpu", "--no-pdf-header-footer", f"--print-to-pdf={pdf}",
                     html_path.as_uri()], check=True, capture_output=True)
     print(pdf)
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(*sys.argv[1:3])

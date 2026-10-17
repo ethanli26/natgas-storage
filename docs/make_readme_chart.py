@@ -1,19 +1,20 @@
-"""Draw the README chart (light + dark): how each data source shrank the typical forecast miss.
+"""Draw the README chart (light + dark): how the typical forecast miss came down, 18.0 -> 11.9 Bcf.
 
-Numbers from reports/ablation.md (all weeks, 2012-12 to 2026-10) and the official model (with the recent-miss
-correction). Run: .venv/bin/python docs/make_readme_chart.py
+The project's history as measured at each step (all weeks, 2012-12 to 2026-10; docs/TECHNICAL.md, "How the error
+came down"). Run: .venv/bin/python docs/make_readme_chart.py
 """
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch
 
-STEPS = [("Weather + past storage reports", 14.9),
-         ("+ Transco pipeline storage flows", 14.3),
-         ("+ Gas burned by power plants", 14.2),
-         ("+ EIA monthly outlook", 12.7),
-         ("+ Northern pipeline storage", 12.5),
-         ("+ Learns from its recent misses (final)", 11.9)]
+STEPS = [("First version (XGBoost)", 18.0),
+         ("Weather aligned to EIA's storage week", 16.6),
+         ("+ Transco storage flows, power burn", 15.9),
+         ("EIA monthly outlook as published", 15.6),
+         ("Hybrid model: ridge + XGBoost", 13.0),
+         ("Correction for recent misses", 12.4),
+         ("+ Northern pipeline storage (final)", 11.9)]
 THEMES = {"light": dict(surface="#fcfcfb", ink="#0b0b0b", ink2="#52514e", grid="#e4e3df", bar="#2a78d6"),
           "dark": dict(surface="#1a1a19", ink="#f0efec", ink2="#c3c2b7", grid="#3a3a37", bar="#3987e5")}
 OUT = Path(__file__).parent / "img"
@@ -21,7 +22,7 @@ OUT = Path(__file__).parent / "img"
 
 def draw(theme: str) -> Path:
     c = THEMES[theme]
-    fig, ax = plt.subplots(figsize=(8, 3.6), dpi=200)
+    fig, ax = plt.subplots(figsize=(8, 4.0), dpi=200)
     fig.patch.set_facecolor(c["surface"])
     ax.set_facecolor(c["surface"])
     n = len(STEPS)
@@ -33,9 +34,9 @@ def draw(theme: str) -> Path:
                 fontweight="bold" if i == n - 1 else "normal")
     ax.set_yticks(range(n))
     ax.set_yticklabels([s[0] for s in reversed(STEPS)], fontsize=10, color=c["ink"])
-    ax.set_xlim(0, 17)
+    ax.set_xlim(0, 20.5)
     ax.set_ylim(-0.6, n - 0.4)
-    ax.set_xticks([0, 5, 10, 15])
+    ax.set_xticks([0, 5, 10, 15, 20])
     ax.tick_params(axis="x", colors=c["ink2"], labelsize=9, length=0)
     ax.tick_params(axis="y", length=0)
     ax.grid(axis="x", color=c["grid"], linewidth=0.8)
@@ -46,7 +47,7 @@ def draw(theme: str) -> Path:
              color=c["ink"], va="top")
     fig.text(0.01, 0.89, "Typical weekly forecast miss, billion cubic feet (2012-2026). Lower is better.",
              fontsize=9.5, color=c["ink2"], va="top")
-    fig.subplots_adjust(left=0.36, right=0.97, top=0.80, bottom=0.08)
+    fig.subplots_adjust(left=0.41, right=0.97, top=0.80, bottom=0.08)
     OUT.mkdir(exist_ok=True)
     path = OUT / f"progress-{theme}.png"
     fig.savefig(path, facecolor=c["surface"])
