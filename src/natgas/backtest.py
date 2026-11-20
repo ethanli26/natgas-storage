@@ -360,6 +360,11 @@ def run(settings: Settings) -> None:
         report += "\n" + intraday_report(intraday_reaction(bars, consensus[["week_ending", "release_at"]]), consensus)
     else:
         log.info("no 1-minute bars configured ([databento] ng_1m_path); intraday section skipped")
+    from natgas import ticks
+    if ticks.tick_path(settings.raw_dir, "c0").exists():
+        report += "\n" + ticks.tick_report(ticks.load(settings.raw_dir), consensus)
+    else:
+        log.info("no tick file (scripts/databento_event_ticks.py); tick section skipped")
     (settings.reports_dir / "backtest_price_reaction.md").write_text(report)
     log.info("wrote reports/backtest_price_reaction.md")
 

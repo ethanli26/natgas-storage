@@ -110,6 +110,23 @@ def surprise_vs_price(reaction: pd.DataFrame, slope: float, path) -> None:
     plt.close(fig)
 
 
+def reaction_speed(curve: pd.DataFrame, path) -> None:
+    """Price move per Bcf of surprise at each horizon after the release (tick data), with a 95% band."""
+    secs = curve["after"].str.rstrip("s").astype(float)
+    fig, ax = plt.subplots(figsize=(6.5, 4.0), dpi=150)
+    _style(ax, "How fast NG futures price the storage surprise", "Move per Bcf of surprise (%)")
+    ax.set_xscale("log")
+    ax.fill_between(secs, curve["coef"] - 1.96 * curve["se"], curve["coef"] + 1.96 * curve["se"], color=MODEL, alpha=0.15, linewidth=0)
+    ax.plot(secs, curve["coef"], color=MODEL, linewidth=2, marker="o", markersize=4)
+    ax.axhline(0, color=INK_2, linewidth=0.8)
+    ax.set_xticks(secs, curve["after"])
+    ax.minorticks_off()
+    ax.set_xlabel("Time after the release (log scale)", color=INK_2, fontsize=9)
+    fig.tight_layout()
+    fig.savefig(path, facecolor=SURFACE)
+    plt.close(fig)
+
+
 def run(settings: Settings) -> None:
     from natgas import backtest
 
@@ -126,3 +143,9 @@ def run(settings: Settings) -> None:
     slope = float(backtest.price_reaction_regression(w, "surprise").params["surprise"])
     surprise_vs_price(w, slope, out / "surprise_vs_price.png")
     log.info("wrote 3 charts to %s", out)
+
+    from natgas import ticks
+    if ticks.tick_path(settings.raw_dir, "c0").exists():
+        d = ticks.attach_surprise(ticks.price_path(ticks.load(settings.raw_dir)), consensus)
+        reaction_speed(ticks.reaction_curve(d), out / "reaction_speed.png")
+        log.info("wrote reaction_speed.png")
