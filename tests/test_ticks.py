@@ -2,7 +2,8 @@
 import numpy as np
 import pandas as pd
 
-from natgas.ticks import attach_surprise, choose_contract, price_path, reaction_curve
+from natgas.ticks import (attach_surprise, choose_contract, last_trade_at, next_aggressor_fill, price_break_start,
+                          price_path, reaction_curve, reaction_start)
 
 ET = "America/New_York"
 
@@ -49,3 +50,26 @@ def test_reaction_curve_recovers_known_slope():
                       "ret_300s": -0.10 * s + rng.normal(0, 0.05, 200)})
     c = reaction_curve(d, horizons=(1, 300))
     assert np.isclose(c["coef"].iloc[0], -0.05, atol=0.005) and np.isclose(c["share_of_5m"].iloc[0], 0.5, atol=0.05)
+
+
+def test_reaction_start_is_first_trade_of_the_burst_not_the_scheduled_time():
+    quiet = [-3.0, -0.9, -0.5, 0.2]
+    burst = [0.85 + i * 0.01 for i in range(8)]
+    assert np.isclose(reaction_start(np.array(quiet + burst)), 0.85)
+    assert np.isnan(reaction_start(np.array(quiet)))             # never bursts
+
+
+def test_price_break_start_uses_the_price_before_the_window():
+    t = np.array([-2.0, -0.5, 0.3, 0.7])
+    p = np.array([3.000, 3.002, 3.004, 3.005])
+    assert price_break_start(t, p) == 0.7                        # first trade 5 ticks from the -1 s price
+
+
+def test_fills_are_strictly_after_the_decision_and_match_the_aggressor():
+    t = np.array([0.5, 1.0, 1.2, 1.4])
+    p = np.array([3.00, 3.01, 3.02, 3.03])
+    side = np.array(["B", "B", "A", "B"])
+    assert next_aggressor_fill(t, p, side, 1.0, "B") == 3.03     # the trade exactly at the decision time is too late
+    assert next_aggressor_fill(t, p, side, 1.0, "A") == 3.02
+    assert np.isnan(next_aggressor_fill(t, p, side, 1.4, "A"))
+    assert last_trade_at(t, p, 1.1) == 3.01 and last_trade_at(t, p, 0.0) == 3.00

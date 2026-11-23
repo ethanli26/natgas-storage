@@ -39,6 +39,40 @@ def _label(h: float) -> str:
     return f"{h:g}s"
 
 
+def last_trade_at(t: np.ndarray, p: np.ndarray, h: float) -> float:
+    """Price of the last trade at or before ``h`` (the first trade if none has happened yet). ``t`` is sorted."""
+    return p[max(np.searchsorted(t, h, side="right") - 1, 0)]
+
+
+def next_aggressor_fill(t: np.ndarray, p: np.ndarray, side: np.ndarray, h: float, want: str) -> float:
+    """Price of the first trade strictly after ``h`` initiated by ``want`` ("B" buyer, "A" seller), else NaN.
+
+    A buy that crosses the spread is approximated by the next buyer-initiated trade, a sell by the next
+    seller-initiated one. No size, queue or fee effects."""
+    idx = np.flatnonzero((t > h) & (side == want))
+    return p[idx[0]] if len(idx) else np.nan
+
+
+def reaction_start(t: np.ndarray, min_trades: int = 8, window_s: float = 0.1, earliest: float = -1.0,
+                   latest: float = 60.0) -> float:
+    """When the market actually reacted: the first trade in [earliest, latest] followed by a burst of at least
+    ``min_trades`` trades (itself included) within ``window_s``. Known ``window_s`` after the returned time."""
+    idx = np.flatnonzero((t >= earliest) & (t <= latest))
+    if not len(idx):
+        return np.nan
+    ends = np.searchsorted(t, t[idx] + window_s, side="right")
+    hit = np.flatnonzero(ends - idx >= min_trades)
+    return t[idx[hit[0]]] if len(hit) else np.nan
+
+
+def price_break_start(t: np.ndarray, p: np.ndarray, move: float = 0.005, earliest: float = -1.0,
+                      latest: float = 60.0) -> float:
+    """Alternative start: the first trade after ``earliest`` at least ``move`` dollars from the price at ``earliest``."""
+    ref = last_trade_at(t, p, earliest)
+    idx = np.flatnonzero((t > earliest) & (t <= latest) & (np.abs(p - ref) >= move - 1e-9))
+    return t[idx[0]] if len(idx) else np.nan
+
+
 def choose_contract(trades: dict[str, pd.DataFrame]) -> pd.Series:
     """event_id -> contract with the most pre-release volume (c0 wins ties and is the default)."""
     vol = pd.DataFrame({c: t[t["t_rel_s"] < 0].groupby("event_id")["size"].sum() for c, t in trades.items()}).fillna(0)
