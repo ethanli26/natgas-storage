@@ -11,26 +11,28 @@ can get to the professional forecast.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/img/progress-dark.png">
-  <img alt="Bar chart: the typical weekly forecast miss at each step of the project" src="docs/img/progress-light.png" width="720">
+  <img alt="Bar chart: the forecast RMSE at each step of the project" src="docs/img/progress-light.png" width="720">
 </picture>
 
-*Each bar is the miss over all weeks, as measured when that step was made. Earlier versions aren't kept in the code.*
+*Each bar is the RMSE over all weeks, as measured when that step was made. Earlier versions aren't kept in the code.*
 
 ## Results
 
-Typical miss on the weekly number, 2019 to 2026 (lower is better):
+RMSE (root mean squared error) on the weekly number, 2019 to 2026 (lower is better):
 
-| Forecast | Typical miss |
+| Forecast | RMSE |
 |---|---|
 | This model | 11.7 Bcf |
 | Earlier version (before Northern storage data and a ridge penalty change) | 12.2 Bcf |
 | "5-year average" (same week, prior 5 years) | 44 Bcf |
 | "Same as this week last year" | 58 Bcf |
 
+RMSE punishes big misses, so the model's median miss for 2019 to 2026 is lower, about 8 Bcf.
+
 The analyst consensus is still more accurate than this model.
 
 Model settings were picked on 2013 to 2018. I didn't use 2019 to 2026 to pick them, but I did test many ideas on
-it, so 11.7 is a historical score, not a clean test. Over all weeks since December 2012 the miss is 11.9 Bcf.
+it, so 11.7 is a historical score, not a clean test. Over all weeks since December 2012 the RMSE is 11.9 Bcf.
 
 *Bcf = billion cubic feet. A typical week moves storage by about 80 Bcf; since 2019 the range is -360 to +129.*
 

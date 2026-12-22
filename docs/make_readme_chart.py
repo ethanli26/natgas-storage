@@ -1,4 +1,4 @@
-"""Draw the README chart (light + dark): the typical miss at each step, as measured when that step was made.
+"""Draw the README chart (light + dark): the RMSE at each step, as measured when that step was made.
 Earlier versions are not kept in the code, so these values are typed in. Run: .venv/bin/python docs/make_readme_chart.py"""
 from pathlib import Path
 
@@ -42,7 +42,7 @@ def draw(theme: str) -> Path:
         s.set_visible(False)
     fig.text(0.01, 0.97, "How the forecast got better, step by step", fontsize=13, fontweight="bold",
              color=c["ink"], va="top")
-    fig.text(0.01, 0.89, "Typical weekly forecast miss, billion cubic feet (2012-2026). Lower is better.",
+    fig.text(0.01, 0.89, "Forecast RMSE, billion cubic feet (2012-2026). Lower is better.",
              fontsize=9.5, color=c["ink2"], va="top")
     fig.subplots_adjust(left=0.41, right=0.97, top=0.80, bottom=0.08)
     OUT.mkdir(exist_ok=True)
