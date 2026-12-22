@@ -32,7 +32,7 @@ The analyst consensus is still more accurate than this model.
 Model settings were picked on 2013 to 2018. I didn't use 2019 to 2026 to pick them, but I did test many ideas on
 it, so 11.7 is a historical score, not a clean test. Over all weeks since December 2012 the miss is 11.9 Bcf.
 
-*Bcf = billion cubic feet. A typical week moves storage by about 80 Bcf; since 2019 the range is −360 to +129.*
+*Bcf = billion cubic feet. A typical week moves storage by about 80 Bcf; since 2019 the range is -360 to +129.*
 
 ## What I found
 
@@ -53,11 +53,7 @@ project after this, so the live record is one week.
 
 ## How it works
 
-```
- Collect public data  →  Line it up by what was    →  Train on past weeks  →  Score vs. baselines,
- (weather, EIA,          known before each            only, retrain           save each live
-  pipeline postings)     Thursday release             every week              forecast in advance
-```
+<img alt="Pipeline: inputs, then ingest, features, model, backtest and the weekly brief" src="docs/how-it-works.png" width="720">
 
 ## How it's tested
 
