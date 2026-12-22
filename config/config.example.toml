@@ -68,11 +68,3 @@ monthly_months = 3
 sample_start = "2010-01-01"
 # Expanding walk-forward: this many weeks of training before the first scored week.
 min_train_weeks = 156
-
-[llm]
-# Optional step that writes the brief's plain-English driver explanation.
-# Off by default. The stub targets a local Ollama server so nothing leaves
-# this machine.
-enabled = false
-ollama_url = "http://localhost:11434/api/generate"
-model = "llama3.2:3b"

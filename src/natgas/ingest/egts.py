@@ -1,21 +1,5 @@
-"""Eastern Gas Transmission and Storage (BHE GT&S, East region) storage schedules: collection and parsing.
-
-EGTS posts an Operationally Available Capacity CSV for every nomination cycle. Its public site lists postings by
-date through an API the page itself uses:
-
-    POST https://infopost.bhegts.com/api/egts/postings/searchHistoricalData
-         {"category": "Capacity", "subcategory": "Operationally Available", "beginDate": "YYYY-MM-DD", "endDate": ...}
-    each posting -> https://infopost.bhegts.com/docs/egts/postings/<id>/0/egts-<id>.csv
-
-Archive behavior (measured 2026-10-13): a rolling ~39-month window (older postings are deleted); periods older than
-~3 months keep one posting per gas day, always "Intraday 3" (the gas day's last cycle, posted ~21:40 ET that
-evening). We collect Intraday 3 only.
-
-What we read: Loc 10001 "EGTS NET STORAGE ACTIVITY" (Loc Purp "Storage Area"). Its Total Scheduled Quantity is
-SIGNED: positive with Flow Ind SI (injection), negative with SW (withdrawal). Scheduled, not metered.
-
-Status: collection + challenger only. Not an input to the official model.
-"""
+"""EGTS (East) net storage activity postings: collection and parsing. Not a model input.
+Scheduled, not metered. The public archive keeps about 39 months; we collect the Intraday 3 cycle."""
 from __future__ import annotations
 
 import io
@@ -153,11 +137,3 @@ def _get(url: str) -> bytes:
     r.raise_for_status()
     return r.content
 
-
-def daily_table(settings: Settings) -> pd.DataFrame:
-    """All saved Intraday 3 postings -> gas_day, net_mmbtu, flow, posted_at (latest saved vintage per day)."""
-    rows = []
-    for tag in sorted(saved_days(settings)):
-        path = raw_store.latest_group(settings.raw_dir, "pipelines", DATASET, tag)[0]
-        rows.append(parse_csv(path.read_bytes(), pd.Timestamp(tag)))
-    return pd.DataFrame(rows)

@@ -1,14 +1,4 @@
-"""Load settings from ``config/config.toml``.
-
-Why a TOML file plus a small dataclass?
-  * TOML is read by the standard library (``tomllib``), so no extra dependency.
-  * One frozen ``Settings`` object gets passed into every stage. Stages never
-    read config files or environment variables themselves, which keeps them
-    easy to test: build a Settings pointing at a temp folder and go.
-  * ``config/config.toml`` is gitignored (it holds your API key);
-    ``config/config.example.toml`` is the committed template and is used as a
-    fallback so the repo works out of the box.
-"""
+"""Load settings from config/config.toml (falls back to config.example.toml) into one frozen Settings object."""
 from __future__ import annotations
 
 import os
@@ -52,14 +42,6 @@ class Settings:
     # model
     model_sample_start: str
     min_train_weeks: int
-    # optional LLM step
-    llm_enabled: bool
-    ollama_url: str
-    llm_model: str
-
-    @property
-    def using_demo_key(self) -> bool:
-        return self.eia_api_key == DEMO_KEY
 
 
 def load_settings(config_path: str | Path | None = None, root: Path = REPO_ROOT) -> Settings:
@@ -106,7 +88,4 @@ def load_settings(config_path: str | Path | None = None, root: Path = REPO_ROOT)
         monthly_publication_lag_months=int(cfg["publication_lags"]["monthly_months"]),
         model_sample_start=cfg["model"]["sample_start"],
         min_train_weeks=int(cfg["model"]["min_train_weeks"]),
-        llm_enabled=bool(cfg["llm"]["enabled"]),
-        ollama_url=cfg["llm"]["ollama_url"],
-        llm_model=cfg["llm"]["model"],
     )

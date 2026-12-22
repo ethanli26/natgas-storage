@@ -1,8 +1,4 @@
-"""Leakage tests: the point-in-time rule, checked mechanically.
-
-Some tests target stages that are still stubs. They skip (with a reason)
-until the stage exists, then start guarding it automatically.
-"""
+"""Leakage tests: the point-in-time rule, checked mechanically."""
 import numpy as np
 import pandas as pd
 import pytest
@@ -18,14 +14,6 @@ ET = "America/New_York"
 
 def ts(s):
     return pd.Timestamp(s, tz=ET)
-
-
-def gated(fn, *args, **kwargs):
-    """Call a stage function; skip the test if the stage is still a stub."""
-    try:
-        return fn(*args, **kwargs)
-    except NotImplementedError as e:
-        pytest.skip(f"stage not implemented yet: {e}")
 
 
 # ---- the guard itself ------------------------------------------------------
@@ -98,7 +86,7 @@ def test_report_week_weather_is_always_known_before_release(settings):
 # ---- gated: activate when the model stage is built -------------------------
 def test_walk_forward_never_trains_on_the_future():
     release_at = pd.Series(pd.date_range("2020-01-09 10:30", periods=260, freq="7D", tz=ET))
-    splits = list(gated(model.walk_forward_splits, release_at, min_train_weeks=156))
+    splits = list(model.walk_forward_splits(release_at, min_train_weeks=156))
     assert splits, "expected at least one split"
     for train_idx, test_idx in splits:
         assert release_at.iloc[train_idx].max() < release_at.iloc[test_idx].min()
@@ -108,6 +96,6 @@ def test_walk_forward_never_trains_on_the_future():
 def test_naive_same_week_last_year_uses_only_the_past():
     weeks = pd.date_range("2024-01-05", periods=120, freq="7D")
     target = pd.DataFrame({"week_ending": weeks, "target_bcf": np.arange(120, dtype=float)})
-    fc = gated(model.naive_same_week_last_year, target).set_index("week_ending")["forecast_bcf"]
+    fc = model.naive_same_week_last_year(target).set_index("week_ending")["forecast_bcf"]
     t = pd.Timestamp(weeks[80])
     assert fc.loc[t] == target.set_index("week_ending").loc[t - pd.Timedelta(days=364), "target_bcf"]

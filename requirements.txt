@@ -16,10 +16,8 @@ scipy==1.18.1          # significance tests in the backtest
 scikit-learn==1.9.1    # test-only: cross-checks the hand-written ridge in model.Ridge
 # Optional, only for scripts/databento_event_ticks.py (licensed data pull): pip install databento==0.87.0
 
-# --- exploration + output ---
+# --- charts ---
 matplotlib==3.11.2
-jupyterlab==4.6.3
-ipykernel==7.3.0
 
 # --- tests ---
 pytest==9.1.1

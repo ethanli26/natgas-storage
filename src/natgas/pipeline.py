@@ -1,19 +1,5 @@
-"""Command-line entry point. Data flows one way: ingest -> features -> model -> backtest -> brief.
-
-    python -m natgas.pipeline ingest [--source eia|noaa|cpc|manual|pipelines|northern|steo|all] [--refresh]
-    python -m natgas.pipeline features
-    python -m natgas.pipeline model
-    python -m natgas.pipeline backtest
-    python -m natgas.pipeline brief
-    python -m natgas.pipeline all          # every stage in order
-    python -m natgas.pipeline ablation     # on demand: what each data source adds (reports/ablation.md)
-    python -m natgas.pipeline drivers      # every data source, its point-in-time rule and measured value
-
-Each stage reads only files written by earlier stages (data/processed/) and
-writes its own outputs. No stage calls back into an earlier one. So any
-stage can be re-run alone, and "what did the model see?" is answered by
-opening the parquet file it read.
-"""
+"""Command line: ``python -m natgas.pipeline {ingest,features,model,backtest,brief,all,ablation,drivers}``.
+Each stage reads only files earlier stages wrote, so any stage can be re-run alone."""
 from __future__ import annotations
 
 import argparse
@@ -70,9 +56,6 @@ def main(argv: list[str] | None = None) -> int:
         log.info("=== stage: %s", stage)
         try:
             runners[stage]()
-        except NotImplementedError as e:
-            log.warning("stage %r is still a stub: %s", stage, e)
-            return 2
         except (eia.EIAError, northern.NorthernError) as e:
             log.error("%s", e)
             return 1
