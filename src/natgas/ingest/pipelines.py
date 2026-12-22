@@ -26,9 +26,6 @@ TRANSCO_BUID = 80
 POST_CYCLE = 5
 
 
-# ---------------------------------------------------------------------------
-# config
-# ---------------------------------------------------------------------------
 def load_storage_points(settings: Settings) -> pd.DataFrame:
     """Storage meter points and their direction (+1 injection, -1 withdrawal)."""
     pts = pd.read_csv(settings.storage_points_file, comment="#", dtype={"loc": str})
@@ -40,9 +37,6 @@ def load_storage_points(settings: Settings) -> pd.DataFrame:
     return pts
 
 
-# ---------------------------------------------------------------------------
-# 1. fetch (raw bytes to data/raw/ first)
-# ---------------------------------------------------------------------------
 def year_ranges(start: str, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Timestamp, str]]:
     """[(first day, last day, tag)] per calendar year from ``start`` through ``end``."""
     out = []
@@ -83,9 +77,6 @@ def fetch_transco_year(settings: Settings, locs: list[str], start: pd.Timestamp,
     return path
 
 
-# ---------------------------------------------------------------------------
-# 2. parse
-# ---------------------------------------------------------------------------
 def parse_transco(paths: list[Path]) -> pd.DataFrame:
     """Transco OAC CSVs -> pipeline, gas_day, loc, loc_qti, flow_ind, loc_name, cycle,
     scheduled_mmbtu, posted_at (tz-aware ET)."""
@@ -121,9 +112,6 @@ def storage_flows(postings: pd.DataFrame, points: pd.DataFrame) -> pd.DataFrame:
     return df[cols].sort_values(["gas_day", "pipeline", "loc", "loc_qti"]).reset_index(drop=True)
 
 
-# ---------------------------------------------------------------------------
-# orchestration
-# ---------------------------------------------------------------------------
 def ingest_pipelines(settings: Settings, refresh: bool = False, end: pd.Timestamp | None = None) -> pd.DataFrame:
     """Fetch every configured pipeline, write data/processed/pipeline_storage_daily.parquet."""
     points = load_storage_points(settings)

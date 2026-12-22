@@ -23,9 +23,6 @@ WEATHER_REGIONS = {
 log = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# implemented
-# ---------------------------------------------------------------------------
 def storage_week_ending(dates: pd.Series) -> pd.Series:
     """Map each gas day to its EIA storage week, labelled by its closing Friday (gas days Fri-Thu).
     EIA measures inventory as of 9 a.m. Central Friday, and a gas day runs 9 a.m. to 9 a.m. Central."""
@@ -54,9 +51,6 @@ def weekly_degree_days(daily_dd: pd.DataFrame) -> pd.DataFrame:
     return wk
 
 
-# ---------------------------------------------------------------------------
-# target
-# ---------------------------------------------------------------------------
 def build_target(consensus_weekly: pd.DataFrame) -> pd.DataFrame:
     """The target: the Lower 48 weekly change as printed on release day (Bloomberg ``actual``).
     Consensus and surprise columns are dropped here so they cannot reach the features."""
@@ -95,9 +89,6 @@ def storage_levels_first_reported(revisions: pd.DataFrame, history: pd.DataFrame
     return pd.concat([rest, first]).sort_values("week_ending").reset_index(drop=True)
 
 
-# ---------------------------------------------------------------------------
-# feature table
-# ---------------------------------------------------------------------------
 def _release_lookup(target: pd.DataFrame, weeks: pd.Series) -> pd.Series:
     """release_at for each storage week: from the target table, else the standard Thursday 10:30."""
     known = target.set_index("week_ending")["release_at"]
@@ -276,10 +267,9 @@ def assemble_features(
         full = t
     rel = full.set_index("week_ending")["release_at"]
 
-    # weather (the report week is over before release, so its observed weather is fair game)
+    # the report week is over before release, so its observed weather is fair game
     t = t.merge(_weather_wide(daily_dd), on="week_ending", how="left")
 
-    # storage state from earlier prints
     y = full.set_index("week_ending")["target_bcf"]
     for name, lag in (("prev_change", WEEK), ("ly_change", YEAR)):
         src = t["week_ending"] - lag
@@ -303,25 +293,21 @@ def assemble_features(
         if df is not None:
             t = pit.asof_before(t, _monthly_with_yoy(df, col), prefix=prefix)
 
-    # pipeline flows into/out of storage (only weeks fully posted before release)
+    # pipeline flows: only weeks fully posted before release
     if pipeline_flows is not None and len(pipeline_flows):
         t = t.merge(weekly_pipeline_flows(pipeline_flows, full[["week_ending", "release_at"]]), on="week_ending", how="left")
 
-    # gas burned for power (EIA-930, 2019 on)
     if power_daily is not None and len(power_daily):
         t = t.merge(weekly_power_burn(power_daily), on="week_ending", how="left")
 
-    # EIA's own monthly supply/demand view (STEO vintages, 2010 on)
     if steo_vintages is not None and len(steo_vintages):
         t = steo_features(t, steo_vintages)
 
-    # calendar
     t["holiday_week"] = holiday_week(t["week_ending"])
     doy = t["week_ending"].dt.dayofyear
     t["woy_sin"] = np.sin(2 * np.pi * doy / 365.25)
     t["woy_cos"] = np.cos(2 * np.pi * doy / 365.25)
 
-    # Northern Natural Gas storage schedules (2016-04 on)
     if northern_daily is not None and len(northern_daily):
         t = t.merge(weekly_northern_storage(northern_daily, full[["week_ending", "release_at"]]), on="week_ending", how="left")
 

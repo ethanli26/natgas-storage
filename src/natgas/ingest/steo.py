@@ -35,9 +35,6 @@ SERIES = {
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
 
-# ---------------------------------------------------------------------------
-# 1. fetch
-# ---------------------------------------------------------------------------
 def release_months(start: str, end: pd.Timestamp) -> list[pd.Timestamp]:
     return list(pd.date_range(pd.Timestamp(start), end, freq="MS"))
 
@@ -61,9 +58,6 @@ def fetch_release(settings: Settings, month: pd.Timestamp, refresh: bool = False
     return None
 
 
-# ---------------------------------------------------------------------------
-# 2. parse
-# ---------------------------------------------------------------------------
 def _completion_date(xl: pd.ExcelFile) -> pd.Timestamp | None:
     if "Dates" not in xl.sheet_names:
         return None
@@ -100,9 +94,6 @@ def parse_release(path: Path, release_month: pd.Timestamp) -> pd.DataFrame:
     return long[["release_month", "month", "series", "value_bcfd", "historical", "available_at"]]
 
 
-# ---------------------------------------------------------------------------
-# orchestration
-# ---------------------------------------------------------------------------
 def ingest_steo(settings: Settings, refresh: bool = False, end: pd.Timestamp | None = None) -> pd.DataFrame:
     """Every monthly release from 2010 -> data/processed/eia_steo_vintages.parquet (long format)."""
     end = end or pd.Timestamp.today().normalize()

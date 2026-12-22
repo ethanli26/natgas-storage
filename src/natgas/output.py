@@ -19,9 +19,6 @@ from natgas.release_calendar import ET
 log = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# pieces
-# ---------------------------------------------------------------------------
 def pick_week(features: pd.DataFrame) -> pd.Series:
     """The earliest week not yet reported (target_source == 'pending'), else the latest week."""
     pending = features[features.get("target_source", pd.Series(dtype=str)) == "pending"]
@@ -166,9 +163,6 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
     return "\n".join(lines) + "\n"
 
 
-# ---------------------------------------------------------------------------
-# stage entry point
-# ---------------------------------------------------------------------------
 def record_live_forecast(settings: Settings, row: pd.Series, fc: pd.Series, now: pd.Timestamp) -> Path | None:
     """Append a not-yet-released week's forecast to records/live_forecasts.csv and save its exact inputs as JSON.
     Returns the JSON path, or None if the week is already released or has no forecast."""

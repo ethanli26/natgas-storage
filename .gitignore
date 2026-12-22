@@ -11,10 +11,6 @@ data/processed/*
 !data/processed/.gitkeep
 reports/*
 !reports/.gitkeep
-# Internal write-up with consensus figures: keep local only. The shareable version is writeup_public.md.
-docs/writeup/writeup.md
-docs/writeup/natgas_storage_nowcast_writeup.pdf
-docs/writeup/model_vs_consensus_by_year.png
 
 .venv/
 __pycache__/

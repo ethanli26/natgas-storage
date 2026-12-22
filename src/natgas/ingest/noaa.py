@@ -22,9 +22,6 @@ EIA_REGIONS = {"East", "Midwest", "Mountain", "Pacific", "South Central"}
 NATIONAL = "Lower 48"  # same label the storage tables use for the national total
 
 
-# ---------------------------------------------------------------------------
-# stations
-# ---------------------------------------------------------------------------
 def load_stations(settings: Settings) -> pd.DataFrame:
     st = pd.read_csv(settings.stations_file)
     if st["station_id"].duplicated().any():
@@ -37,9 +34,6 @@ def load_stations(settings: Settings) -> pd.DataFrame:
     return st
 
 
-# ---------------------------------------------------------------------------
-# 1. fetch (one request per calendar year, all stations; raw JSON saved first)
-# ---------------------------------------------------------------------------
 def year_chunks(start: str, end: date) -> list[tuple[str, str, str]]:
     """[(start, end, tag)] per calendar year from ``start`` through ``end``."""
     out = []
@@ -79,9 +73,6 @@ def fetch_year(settings: Settings, station_ids: list[str], start: str, end: str,
     return path
 
 
-# ---------------------------------------------------------------------------
-# 2. parse
-# ---------------------------------------------------------------------------
 def _quality_flag(attr) -> str:
     """GHCN attribute string is 'measurement,quality,source[,time]'; return the quality flag."""
     if not isinstance(attr, str):
@@ -103,9 +94,6 @@ def parse_raw(paths: list[Path]) -> pd.DataFrame:
     return out.drop_duplicates(["station_id", "date"], keep="last").reset_index(drop=True)
 
 
-# ---------------------------------------------------------------------------
-# 3. transform: station degree days -> population-weighted daily series
-# ---------------------------------------------------------------------------
 def station_degree_days(temps: pd.DataFrame, base_temp_f: float = 65.0) -> pd.DataFrame:
     """Add tavg_f, hdd, cdd per station-day. Station-days missing tmax or tmin (or tmax < tmin) are dropped."""
     t = temps.dropna(subset=["tmax_f", "tmin_f"])
@@ -142,9 +130,6 @@ def population_weighted(station_dd: pd.DataFrame, stations: pd.DataFrame) -> pd.
     return pd.DataFrame(rows)
 
 
-# ---------------------------------------------------------------------------
-# orchestration
-# ---------------------------------------------------------------------------
 def ingest_weather(settings: Settings, refresh: bool = False, end: date | None = None) -> dict[str, pd.DataFrame]:
     """Fetch every year, then build and save station-level and weighted daily tables."""
     stations = load_stations(settings)

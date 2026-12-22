@@ -25,7 +25,7 @@ DRIVERS: list[Driver] = [
            "weekly totals, extreme day, last week's weather",
            "free API", "daily", "2009 on", "day + 3 days", "model",
            ("hdd_", "cdd_"), "weather + storage history + calendar",
-           "base step: RMSE 14.9 with storage history and calendar; gas-day week alone cut 18.0 → 16.6 (XGBoost era)"),
+           "base step: RMSE 14.9 with storage history and calendar; gas-day week alone cut 18.0 -> 16.6 (XGBoost era)"),
     Driver("Storage history", "Bloomberg as-printed actual (+ EIA weekly for weeks the export lacks); EIA first-reported levels",
            "licensed (local) + free", "weekly", "2003 on (levels 2010 on)", "previous release time", "model",
            ("prev_change", "ly_change", "level_"), "weather + storage history + calendar"),
@@ -34,9 +34,9 @@ DRIVERS: list[Driver] = [
     Driver("Pipeline storage flows", "Williams Transco public OAC CSV, POST cycle, 6 storage connections (South Central)",
            "free API", "daily", "2015 on", "row's own posting time; weeks with late re-posts blank", "model",
            ("flow_",), "+ Transco storage flows", "14.3 (from 14.9), DM p = 0.004"),
-    Driver("Power burn", "EIA-930 daily gas-fired generation (EIA API), × 7.5 MMBtu/MWh",
+    Driver("Power burn", "EIA-930 daily gas-fired generation (EIA API), x 7.5 MMBtu/MWh",
            "free API", "daily", "2019 on", "day + 2 days (latest vintage; grid operators revise)", "model",
-           ("power_",), "+ power burn (EIA-930)", "14.2 (from 14.3), DM p = 0.50; since 2019 13.7 → 13.6 (p = 0.62)"),
+           ("power_",), "+ power burn (EIA-930)", "14.2 (from 14.3), DM p = 0.50; since 2019 13.7 -> 13.6 (p = 0.62)"),
     Driver("EIA monthly outlook", "EIA STEO archive workbooks: production, net imports, LNG, sector demand, storage balance",
            "free file", "monthly (each release)", "2010 on (202 releases)", "EIA completion date + 7 days", "model",
            ("steo_",), "+ EIA monthly outlook (STEO)", "12.7 (from 14.2), DM p = 0.001"),
@@ -56,7 +56,7 @@ DRIVERS: list[Driver] = [
     Driver("Futures 1-minute bars", "Databento NYMEX NG continuous front/second month, 14:00-18:00 UTC",
            "licensed (local)", "1 minute", "2010-06 on", "bar close", "backtest", (),
            measured="most of the move comes in the first minute; no drift after 5 minutes"),
-    Driver("Futures ticks (trades)", "Databento NYMEX NG front/second month, every trade from release −5 to +5 min",
+    Driver("Futures ticks (trades)", "Databento NYMEX NG front/second month, every trade from release -5 to +5 min",
            "licensed (local)", "tick", "2019 on", "pre-release VWAP baseline", "backtest", (),
            measured="most of the first minute's move lands within about a second; no detectable pre-release leak"),
     Driver("Natural Gas Monthly supply", "EIA API dry production, LNG exports", "free API", "monthly", "2009 on",
@@ -64,7 +64,7 @@ DRIVERS: list[Driver] = [
            measured="superseded by STEO (fresher, point-in-time); no loss"),
     Driver("Futures-price features", "Databento daily NG: front level, 2nd-front spread, 5/20-day returns",
            "licensed (local)", "daily", "2010-06 on", "close before release", "dropped", ("ng_",),
-           measured="no gain (RMSE 15.6 → 15.6 with the XGBoost model; 2019+ 14.6 → 14.5)"),
+           measured="no gain (RMSE 15.6 -> 15.6 with the XGBoost model; 2019+ 14.6 -> 14.5)"),
 ]
 
 

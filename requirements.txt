@@ -1,23 +1,13 @@
-# Pinned so a fresh `pip install -r requirements.txt` reproduces the exact environment
-# this repo was built and tested with (Python 3.13, macOS arm64).
-
-# --- core data stack ---
 pandas==3.0.6
 numpy==2.5.3
-pyarrow==25.0.1        # parquet read/write for data/processed/
-requests==2.34.2       # all HTTP calls (EIA API, NOAA, EIA .xls files)
-xlrd==2.0.2            # reads EIA's legacy .xls storage history / revisions files
-openpyxl==3.1.5        # reads the Bloomberg consensus export (data/raw/manual/eia_consensus.xlsx)
-
-# --- modeling + evaluation ---
-xgboost==3.4.1         # gradient boosting model (macOS needs `brew install libomp`)
-statsmodels==0.15.0    # OLS with robust standard errors for the price-reaction regression
-scipy==1.18.1          # significance tests in the backtest
-scikit-learn==1.9.1    # test-only: cross-checks the hand-written ridge in model.Ridge
-# Optional, only for scripts/databento_event_ticks.py (licensed data pull): pip install databento==0.87.0
-
-# --- charts ---
+pyarrow==25.0.1
+requests==2.34.2
+xlrd==2.0.2
+openpyxl==3.1.5
+xgboost==3.4.1         # macOS also needs `brew install libomp`
+statsmodels==0.15.0
+scipy==1.18.1
+scikit-learn==1.9.1    # tests only: cross-checks the hand-written ridge
 matplotlib==3.11.2
-
-# --- tests ---
 pytest==9.1.1
+# Optional, for scripts/databento_event_ticks.py (licensed data): pip install databento==0.87.0

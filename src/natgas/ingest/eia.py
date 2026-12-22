@@ -75,9 +75,6 @@ WNGSR_REGIONS = {
 }
 
 
-# ---------------------------------------------------------------------------
-# 1. fetch (raw bytes to data/raw/ first)
-# ---------------------------------------------------------------------------
 def _api_start(settings: Settings, ds: EIADataset) -> str:
     return settings.start_date[:7] if ds.frequency == "monthly" else settings.start_date
 
@@ -144,9 +141,6 @@ def fetch_file(settings: Settings, url: str, dataset: str, ext: str, refresh: bo
     return raw_store.save_raw(settings.raw_dir, "eia", dataset, resp.content, ext=ext, url=url, tag="latest")
 
 
-# ---------------------------------------------------------------------------
-# 2. parse (always from the saved raw files)
-# ---------------------------------------------------------------------------
 def records_from_pages(paths: list[Path]) -> pd.DataFrame:
     """Concatenate the ``response.data`` rows of saved API pages into one DataFrame."""
     rows = []
@@ -185,9 +179,6 @@ def _melt_regions(wide: pd.DataFrame, value_name: str, keep: list[str] | None = 
     return long
 
 
-# ---------------------------------------------------------------------------
-# 3. tidy + stamp available_at
-# ---------------------------------------------------------------------------
 def _attach_release(df: pd.DataFrame, overrides: pd.DataFrame) -> pd.DataFrame:
     cal = build_release_calendar(df["week_ending"].unique(), overrides)
     return df.merge(cal[["week_ending", "release_at"]], on="week_ending", how="left")
@@ -299,9 +290,6 @@ def tidy_power(records: pd.DataFrame) -> pd.DataFrame:
     return df.sort_values(["region", "date"]).reset_index(drop=True)
 
 
-# ---------------------------------------------------------------------------
-# orchestration
-# ---------------------------------------------------------------------------
 def _write(df: pd.DataFrame, settings: Settings, name: str) -> None:
     settings.processed_dir.mkdir(parents=True, exist_ok=True)
     path = settings.processed_dir / f"{name}.parquet"

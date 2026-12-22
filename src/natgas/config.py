@@ -14,32 +14,26 @@ DEMO_KEY = "DEMO_KEY"
 
 @dataclass(frozen=True)
 class Settings:
-    # EIA
     eia_api_key: str
     eia_base_url: str
     wngsr_history_url: str
     wngsr_revisions_url: str
-    # NOAA
     noaa_base_url: str
     stations_file: Path
     base_temp_f: float
     weather_lag_days: int
-    # pipelines
     storage_points_file: Path
     pipelines_start_date: str
     northern_start_date: str
     ng_1m_path: Path | None
-    # data locations and caching
     start_date: str
     raw_dir: Path
     processed_dir: Path
     reports_dir: Path
     recent_window_days: int
     cache_max_age_hours: float
-    # point-in-time
     release_overrides_file: Path
     monthly_publication_lag_months: int
-    # model
     model_sample_start: str
     min_train_weeks: int
 
