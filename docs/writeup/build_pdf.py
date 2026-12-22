@@ -1,5 +1,4 @@
-"""Build writeup.pdf from writeup.md: a minimal markdown -> HTML step (headings, paragraphs, bullets, tables, one
-image, **bold**, *italic*), styled for print, then headless Chrome prints it to PDF.
+"""Build the shareable PDF from writeup_public.md: minimal markdown -> HTML, printed by headless Chrome.
 
 Run: python3 docs/writeup/build_pdf.py
 """
@@ -86,7 +85,7 @@ def to_html(md: str) -> str:
     return "\n".join(out)
 
 
-def main(src: str = "writeup.md", out: str = "natgas_storage_nowcast_writeup.pdf"):
+def main(src: str = "writeup_public.md", out: str = "Ethan_Li_natgas_storage_nowcast.pdf"):
     body = to_html((HERE / src).read_text())
     page = f"<!doctype html><html><head><meta charset='utf-8'><title>EIA storage nowcast</title><style>{CSS}</style></head><body>{body}</body></html>"
     html_path = HERE / "writeup.html"

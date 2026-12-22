@@ -5,7 +5,7 @@ config/config.toml
 data/raw/*
 !data/raw/.gitkeep
 !data/raw/manual/
-# Bloomberg consensus export: licensed data, keep local only (see README, "Consensus data")
+# Bloomberg consensus export: licensed data, keep local only (see docs/TECHNICAL.md, "Inputs you supply")
 data/raw/manual/*.xlsx
 data/processed/*
 !data/processed/.gitkeep

@@ -1,8 +1,5 @@
-"""Draw the README chart (light + dark): how the typical forecast miss came down, 18.0 -> 11.9 Bcf.
-
-The project's history as measured at each step (all weeks, 2012-12 to 2026-10; docs/TECHNICAL.md, "How the error
-came down"). Run: .venv/bin/python docs/make_readme_chart.py
-"""
+"""Draw the README chart (light + dark): the typical miss at each step, as measured when that step was made.
+Earlier versions are not kept in the code, so these values are typed in. Run: .venv/bin/python docs/make_readme_chart.py"""
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,7 +11,7 @@ STEPS = [("First version (XGBoost)", 18.0),
          ("EIA monthly outlook as published", 15.6),
          ("Hybrid model: ridge + XGBoost", 13.0),
          ("Correction for recent misses", 12.4),
-         ("+ Northern pipeline storage (final)", 11.9)]
+         ("+ Northern storage, ridge penalties (final)", 11.9)]
 THEMES = {"light": dict(surface="#fcfcfb", ink="#0b0b0b", ink2="#52514e", grid="#e4e3df", bar="#2a78d6"),
           "dark": dict(surface="#1a1a19", ink="#f0efec", ink2="#c3c2b7", grid="#3a3a37", bar="#3987e5")}
 OUT = Path(__file__).parent / "img"
