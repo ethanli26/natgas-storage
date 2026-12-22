@@ -1,18 +1,5 @@
-"""Pull NG front-month (or --symbol NG.c.1 second-month) tick trades around each EIA storage release from Databento.
-
-Licensed data: output stays in data/raw/databento/ (gitignored), never committed or shared.
-
-    python3 scripts/databento_event_ticks.py            # validate + estimate cost only (free metadata calls)
-    python3 scripts/databento_event_ticks.py --download # same, then download if under --budget
-    python3 scripts/databento_event_ticks.py --symbol NG.c.1 --download  # second month instead
-
-Windows are relative to each actual release time (release - 5 min to release + 5 min, i.e.
-10:25-10:35 ET on a standard week, 11:55-12:05 ET on a noon holiday release). Optional drift
-bars: ohlcv-1m from release + 5 min to release + 30 min (10:35-11:00 ET on a standard week).
-All ET -> UTC conversion goes through America/New_York, so DST is handled per date.
-
-API key: env DATABENTO_API_KEY, else `api_key` under [databento] in config/config.toml.
-"""
+"""Pull NG tick trades around each EIA release from Databento (licensed; output stays in data/raw/, gitignored).
+Run without --download to estimate cost only. Needs DATABENTO_API_KEY or [databento] api_key in config.toml."""
 from __future__ import annotations
 
 import argparse

@@ -1,26 +1,6 @@
-"""Northern Natural Gas storage schedules -> daily net scheduled storage injection (Midwest / Kansas fields).
-
-Northern posts its Operationally Available Capacity report per gas day and nomination cycle. We keep the
-Final A.M. cycle (code 16), posted about 08:45 CT the morning after the gas day: the latest cycle, still days
-before the Thursday release. Public CSV, one request per gas day:
-
-    https://www.northernnaturalgas.com/wp-json/api/capacity/oac/report?gasDay=YYYY-MM-DD&cycle=16&download=true&post=true
-
-What we read: location 467 "SYSTEM AREA STORAGE", flow indicator SI (injections) and SW (withdrawals).
-467 is the system total: its sub-groups (465 market-area FDD, 466 field area, 594 demarc) sum into it, so
-they are never added again. These are SCHEDULED quantities (nominations), not metered inventory.
-
-History: Final A.M. files exist from 2016-04-01 (earlier requests return an empty report). Measured
-2026-10-13: weekly net tracks EIA's Midwest change (corr 0.90).
-
-LOOKAHEAD RISKS:
-  * Each row keeps the report's own ``Post Date/Time`` as ``available_at``; the weekly feature only uses a
-    week whose 7 gas days were all posted before the release (features.weekly_northern_storage).
-  * A request can come back for the wrong day or cycle; every file is checked against the requested gas day
-    and cycle, and a duplicated 467 row is an error, not something to sum.
-  * The archive may have overwritten old postings; the posting timestamps (always the next morning) suggest
-    not, but this is unverified.
-"""
+"""Northern Natural Gas scheduled storage (location 467, Final A.M. cycle, 2016-04 on) -> daily net injection.
+Scheduled, not metered. Each row is available from its own posting time. Whether the archive ever overwrote
+old postings is unverified."""
 from __future__ import annotations
 
 import io
@@ -54,11 +34,7 @@ def _has_storage_rows(path: Path) -> bool:
 
 
 def fetch_day(settings: Settings, day: pd.Timestamp, refresh: bool = False) -> Path:
-    """One gas day's Final A.M. report, or the saved copy.
-
-    A saved file with storage rows is final (the cycle is posted once). A saved file without them (posted
-    too early, or an outage) is re-pulled while the day is within ``recent_window_days``.
-    """
+    """One gas day's Final A.M. report, or the saved copy. A saved file without storage rows is re-pulled while recent."""
     tag = day.strftime("%Y-%m-%d")
     cached = raw_store.latest_group(settings.raw_dir, "pipelines", DATASET, tag)
     recent = (pd.Timestamp.today().normalize() - day).days <= settings.recent_window_days

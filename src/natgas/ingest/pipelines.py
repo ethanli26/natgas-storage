@@ -1,31 +1,5 @@
-"""Pipeline ingestion: public scheduled flows at storage meter points -> daily net injections.
-
-Why: interstate pipelines must post how much gas is scheduled at each meter
-point every gas day (FERC / NAESB "Operationally Available Capacity"). At
-points that connect to a storage field, that is gas going into or coming out
-of storage, measured directly. Weather only says why gas *should* move.
-
-Gas day: 9:00 a.m. to 9:00 a.m. Central. EIA's survey measures working gas
-"as of 9:00 a.m. Central ... Friday" (https://ir.eia.gov/ngs/methodology.html),
-so the storage week ending Friday F is exactly gas days Fri F-7 .. Thu F-1.
-
-Which points count is data, not code: ``config/storage_points.csv`` lists each
-(pipeline, loc, loc_qti, flow_ind) and its direction (+1 injection, -1
-withdrawal). Points not in that file are ignored.
-
-Sources implemented:
-  transco   Williams 1Line public OAC CSV. One request per date *range*,
-            history back to at least 2015.
-
-Cycles: we keep POST (cycle 5), the after-the-fact quantities posted the day
-after the gas day, because the storage week is already over at release. We
-avoid RETRO (cycle 7): it is regenerated at query time, i.e. revised data.
-
-LOOKAHEAD RISK: most POST rows were posted the day after the gas day, but
-some days were re-posted weeks or months later, so only the revised version
-exists. Every row keeps its own ``posted_at``; it becomes ``available_at``,
-and the weekly feature must use only days posted before the release.
-"""
+"""Transco public storage-point postings (POST cycle) -> daily net injection per point in config/storage_points.csv.
+Caveat: some days were re-posted months later; each row is available only from its own posting time."""
 from __future__ import annotations
 
 import logging
@@ -81,12 +55,7 @@ def year_ranges(start: str, end: pd.Timestamp) -> list[tuple[pd.Timestamp, pd.Ti
 
 def fetch_transco_year(settings: Settings, locs: list[str], start: pd.Timestamp, end: pd.Timestamp,
                        tag: str, refresh: bool = False) -> Path:
-    """One request for a whole year of POST-cycle rows at the configured points, or the cached copy.
-
-    Same caching rule as NOAA: a year saved more than ``recent_window_days``
-    after its last day is final and reused forever; the current year is
-    re-pulled once it is older than ``cache_max_age_hours``.
-    """
+    """One request for a year of POST-cycle rows, or the cached copy (same caching rule as NOAA)."""
     dataset = "transco_oac_post"
     cached = raw_store.latest_group(settings.raw_dir, "pipelines", dataset, tag)
     settled_after = end.tz_localize("UTC") + pd.Timedelta(days=settings.recent_window_days)
@@ -142,11 +111,7 @@ def parse_transco(paths: list[Path]) -> pd.DataFrame:
 
 
 def storage_flows(postings: pd.DataFrame, points: pd.DataFrame) -> pd.DataFrame:
-    """Signed net injection per storage point per gas day, in Bcf. Rows not in ``points`` are dropped.
-
-    ``available_at`` is the row's own posting time: a day re-posted months
-    later is only usable from then.
-    """
+    """Signed net injection per storage point per gas day, in Bcf, available from the row's own posting time."""
     key = ["pipeline", "loc", "loc_qti", "flow_ind"]
     df = postings.merge(points[[*key, "direction", "eia_region"]], on=key, how="inner")
     df["net_injection_bcf"] = df["scheduled_mmbtu"] * df["direction"] / MMBTU_PER_BCF

@@ -1,38 +1,6 @@
-"""NOAA ingestion: daily station temperatures -> population-weighted degree days.
-
-Source: NCEI Access Data Service, GHCN-Daily dataset (``daily-summaries``),
-daily TMAX/TMIN in degrees F for the stations in ``config/stations.csv``.
-No token is needed.
-
-Why these stations and weights?
-  ``config/stations.csv`` has the main airport station for each of the 50
-  largest Lower-48 metro areas (the NYC entry uses Central Park, its
-  climate-record station), weighted by approximate 2020 Census metro
-  population. That covers about 56% of the US population, concentrated
-  where gas and power demand are. It's a simplified version of how NOAA's
-  Climate Prediction Center builds its population-weighted degree days.
-  Each station also carries its EIA storage region, so later features can
-  use regional degree days (East/Midwest cold drives withdrawals far more
-  than Florida's) instead of only one national number.
-
-Degree days, per station per day, in degrees F with a 65 F base:
-    tavg = (tmax + tmin) / 2
-    HDD  = max(0, 65 - tavg)      heating demand
-    CDD  = max(0, tavg - 65)      cooling demand, i.e. gas burned for power
-The DDs are computed per station first, then weighted. Weighting temperatures
-first would be wrong, because DD is nonlinear: a cold Chicago day and a hot
-Houston day would average into a "mild" national temperature and erase both
-demand signals.
-
-LOOKAHEAD RISKS:
-* Reporting lag. A day's observation shows up in GHCN-Daily about 2 to 3 days
-  later, so rows get ``available_at = date + availability_lag_days`` (3 by
-  default). For the report week, which ends the Friday before a Thursday
-  release, that is never binding, but it is enforced anyway.
-* Revisions. Recent GHCN-Daily values are preliminary (source flag "1") and
-  can be replaced by QC'd values later. A historical backtest uses the final
-  values, so it's slightly optimistic compared with what you would have had live.
-"""
+"""NOAA GHCN-Daily for 50 metro airports -> population-weighted HDD/CDD (65 F base) by EIA region.
+Degree days are computed per station, then weighted. ``available_at`` = day + 3 days.
+Caveat: history is the final quality-checked version, so the backtest is slightly optimistic."""
 from __future__ import annotations
 
 import json
@@ -83,14 +51,7 @@ def year_chunks(start: str, end: date) -> list[tuple[str, str, str]]:
 
 
 def fetch_year(settings: Settings, station_ids: list[str], start: str, end: str, tag: str, refresh: bool = False) -> Path:
-    """Download one year for all stations, or reuse the saved copy.
-
-    A saved chunk is *final*, and reused forever, once it was downloaded more
-    than ``recent_window_days`` after the chunk's last day. By then late
-    reports and QC have settled and the file covers the whole range. Anything
-    else (the current year, or a year saved before it ended) is re-pulled
-    once it is older than ``cache_max_age_hours``. ``refresh=True`` always re-pulls.
-    """
+    """Download one year for all stations, or reuse the saved copy. A copy saved well after the year ended is final."""
     cached = raw_store.latest_group(settings.raw_dir, "noaa", "ghcnd_daily", tag)
     settled_after = pd.Timestamp(end, tz="UTC") + pd.Timedelta(days=settings.recent_window_days)
     final = bool(cached) and raw_store.fetched_at(cached[0]) > settled_after
@@ -130,11 +91,7 @@ def _quality_flag(attr) -> str:
 
 
 def parse_raw(paths: list[Path]) -> pd.DataFrame:
-    """Saved NCEI JSON -> one row per station-day with tmax_f / tmin_f.
-
-    A value that failed any NOAA quality check (non-empty quality flag) is set
-    to missing rather than trusted.
-    """
+    """Saved NCEI JSON -> one row per station-day. Values that failed a NOAA quality check become NaN."""
     frames = [pd.DataFrame(json.loads(Path(p).read_text())) for p in paths]
     raw = pd.concat([f for f in frames if not f.empty], ignore_index=True)
     out = pd.DataFrame({"date": pd.to_datetime(raw["DATE"]), "station_id": raw["STATION"]})
@@ -160,14 +117,8 @@ def station_degree_days(temps: pd.DataFrame, base_temp_f: float = 65.0) -> pd.Da
 
 
 def population_weighted(station_dd: pd.DataFrame, stations: pd.DataFrame) -> pd.DataFrame:
-    """Population-weighted HDD/CDD/tavg per day, for the Lower 48 and each EIA region.
-
-    Missing stations: weights are renormalized over the stations that
-    reported that day, so one missing airport doesn't read as "zero degree
-    days". ``weight_coverage`` (0 to 1) records the share of total weight that
-    actually reported, so thin days can be spotted. The renormalization only
-    uses the same day's data, so it can't leak future information.
-    """
+    """Population-weighted HDD/CDD/tavg per day for the Lower 48 and each EIA region.
+    Weights are renormalized over stations that reported that day; ``weight_coverage`` records the share."""
     df = station_dd.merge(stations[["station_id", "eia_region", "population_m"]], on="station_id", how="inner")
     national = df.assign(eia_region=NATIONAL)
     total_weight = pd.concat(

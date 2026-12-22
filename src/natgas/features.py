@@ -1,40 +1,6 @@
-"""Stage 2: features. Align everything to the weekly report, point-in-time.
-
-Unit of analysis: one row per EIA storage report, keyed by ``week_ending``
-(the Friday that closes the storage week of gas days Fri-Thu) and ``release_at`` (when
-the number became public, normally the following Thursday 10:30 ET).
-
-Key timing insight: the report covers a week that is already over. By
-release day the week's weather is fully observed, so this is really a
-*nowcast* of a known-but-unpublished number, not a forecast of the future.
-Using the observed weather of the report week is legitimate; using anything
-published after ``release_at`` is not.
-
-Target (decided 2026-09-30): Bloomberg's ``Actual`` from the consensus
-export, i.e. the headline change *as printed on release day*. That is what
-the market reacted to and what the survey tried to predict. It is not
-rebuilt from EIA's revision files.
-
-The feature table is BLIND to consensus: consensus is the benchmark the
-model is scored against in the backtest, never an input.
-
-LOOKAHEAD RISKS in this stage (what the stubs must avoid, and tests check):
-  1. The current level. "Storage vs 5-year average" must use LAST week's
-     reported level. This week's level is the answer.
-  2. Revised storage. Build the lagged-storage features from first-reported
-     levels (eia_wngsr_revisions), not today's revised series.
-  3. Monthly data joined by the month it describes. June production is
-     published around the end of August. Always join on ``available_at``
-     via ``pit.asof_before``, never on calendar month.
-  4. Full-sample statistics. A "normal" degree-day level, a z-score, or a
-     scaler fit on all years includes the future. Compute normals from years
-     strictly before the report's year.
-  5. Backward-looking only. No ``shift(-k)``, no ``rolling(center=True)``, no
-     ``bfill()``: each of those copies later values into earlier rows.
-  6. Weather beyond the report week. If a feature ever uses *next* week's
-     weather, it must be the forecast issued before release_at, never the
-     observed values.
-"""
+"""Stage 2: one row per EIA report with point-in-time features. Consensus is never a feature.
+The report week is over before release, so its observed weather is fair game. Lagged storage uses first prints.
+The target is Bloomberg's as-printed ``Actual``, so the pipeline needs the Bloomberg export."""
 from __future__ import annotations
 
 import logging
@@ -61,28 +27,15 @@ log = logging.getLogger(__name__)
 # implemented
 # ---------------------------------------------------------------------------
 def storage_week_ending(dates: pd.Series) -> pd.Series:
-    """Map each gas day to its EIA storage week, labelled by the Friday the week ends on.
-
-    EIA measures working gas "as of 9:00 a.m. Central ... Friday"
-    (https://ir.eia.gov/ngs/methodology.html), and a gas day runs 9 a.m. to
-    9 a.m. Central. So the week ending Friday F holds gas days Fri F-7 .. Thu F-1:
-    Fri -> the *next* Friday, Sat..Thu -> the coming Friday. (Until 2026-10 this
-    used Sat..Fri calendar days; Fri-Thu fit storage changes better and matches
-    EIA's cutoff.)
-    """
+    """Map each gas day to its EIA storage week, labelled by its closing Friday (gas days Fri-Thu).
+    EIA measures inventory as of 9 a.m. Central Friday, and a gas day runs 9 a.m. to 9 a.m. Central."""
     d = pd.to_datetime(dates) + pd.Timedelta(days=1)  # shift so Friday rolls into the next week
     return d + pd.to_timedelta((4 - d.dt.weekday) % 7, unit="D")
 
 
 def weekly_degree_days(daily_dd: pd.DataFrame) -> pd.DataFrame:
-    """Sum daily population-weighted HDD/CDD into storage weeks (gas days Fri-Thu), per region.
-
-    Returns week_ending, region, hdd, cdd, tavg_f (mean), n_days,
-    min_weight_coverage, available_at. ``available_at`` is the latest
-    ``available_at`` of the days in the week, i.e. when the whole week's
-    weather was known. Weeks with fewer than 7 days of data get NaN HDD/CDD
-    instead of a misleadingly small partial sum.
-    """
+    """Sum daily HDD/CDD into storage weeks per region. ``available_at`` is when the whole week was known.
+    Weeks with fewer than 7 days get NaN, not a partial sum."""
     df = daily_dd.assign(week_ending=storage_week_ending(daily_dd["date"]))
     wk = (
         df.groupby(["week_ending", "region"])
@@ -105,12 +58,8 @@ def weekly_degree_days(daily_dd: pd.DataFrame) -> pd.DataFrame:
 # target
 # ---------------------------------------------------------------------------
 def build_target(consensus_weekly: pd.DataFrame) -> pd.DataFrame:
-    """The modeling target: the L48 weekly change as printed on release day (Bloomberg ``actual``).
-
-    Returns week_ending, release_at, target_bcf. The ``consensus`` and
-    ``surprise`` columns are dropped here on purpose so they cannot reach
-    the feature table.
-    """
+    """The target: the Lower 48 weekly change as printed on release day (Bloomberg ``actual``).
+    Consensus and surprise columns are dropped here so they cannot reach the features."""
     return (
         consensus_weekly[["week_ending", "release_at", "actual"]]
         .rename(columns={"actual": "target_bcf"})
@@ -121,16 +70,8 @@ def build_target(consensus_weekly: pd.DataFrame) -> pd.DataFrame:
 
 def extend_target(target: pd.DataFrame, eia_storage: pd.DataFrame, schedule: pd.DataFrame | None,
                   today: pd.Timestamp) -> pd.DataFrame:
-    """Bring the Bloomberg target up to date for live use.
-
-    1. Weeks EIA has published but the Bloomberg export doesn't have yet (the
-       export goes stale between re-exports): the L48 change from EIA's own
-       weekly table, stamped with its release. Fresh weeks are first prints.
-    2. Reported-nowhere weeks that have already ended (``week_ending <= today``)
-       from Bloomberg's release schedule: target NaN. These are the weeks the
-       model forecasts live.
-    Adds ``target_source``: bloomberg | eia | pending.
-    """
+    """Bring the Bloomberg target up to date: EIA's own first prints for weeks the export lacks,
+    and NaN rows for ended weeks not yet reported (the weeks forecast live). Adds ``target_source``."""
     out = target.assign(target_source="bloomberg")
     l48 = eia_storage.loc[eia_storage["region"] == "Lower 48"].sort_values("week_ending")
     chg = l48["working_gas_bcf"].diff().where(l48["week_ending"].diff() == WEEK)
@@ -145,13 +86,8 @@ def extend_target(target: pd.DataFrame, eia_storage: pd.DataFrame, schedule: pd.
 
 
 def storage_levels_first_reported(revisions: pd.DataFrame, history: pd.DataFrame, region: str = "Lower 48") -> pd.DataFrame:
-    """Weekly working-gas level as first reported: week_ending, level_bcf.
-
-    From 2015-06 EIA's revisions file has the original print of every week;
-    before that only today's (possibly revised) level exists. Pre-2015
-    revisions were a few Bcf on a ~2,000-4,000 Bcf level, so the error is
-    small, but it is a known imperfection of the pre-2015 level features.
-    """
+    """Weekly working-gas level as first reported. EIA's revisions file covers 2015-06 on;
+    earlier levels are today's (possibly revised) values, usually a few Bcf off."""
     first = revisions.loc[revisions["region"] == region, ["week_ending", "original_bcf"]]
     first = first.rename(columns={"original_bcf": "level_bcf"})
     rest = history.loc[(history["region"] == region) & ~history["week_ending"].isin(first["week_ending"]),
@@ -170,11 +106,7 @@ def _release_lookup(target: pd.DataFrame, weeks: pd.Series) -> pd.Series:
 
 
 def _mask_unavailable(df: pd.DataFrame, cols: list[str], avail_col: str) -> pd.DataFrame:
-    """Blank a feature where its source was not published strictly before this release.
-
-    Example: on 2023-11-16 EIA published two weeks at once, so the week ending
-    11-10 cannot use the week ending 11-03 as "last week's" number.
-    """
+    """Blank a feature where its source was not published strictly before this release (e.g. 2023-11-16's double release)."""
     late = df[avail_col].notna() & (df[avail_col] >= df["release_at"])
     if late.any():
         log.info("features: %d row(s) of %s not yet published at release; set to NaN", int(late.sum()), avail_col)
@@ -190,13 +122,8 @@ FILL_RATIO_DAYS, FILL_RATIO_FALLBACK_DAYS, FILL_MIN_DD = 28, 365, 5.0
 
 
 def fill_weather_gaps(daily_dd: pd.DataFrame, cpc: pd.DataFrame) -> pd.DataFrame:
-    """Append CPC-based estimates for days AFTER the station data's last day (live lag only).
-
-    Each region's estimate = (mean of its CPC divisions that day) x (station / CPC degree days over
-    the trailing 28 days, or 365 when the 28-day CPC sum is under 5, e.g. CDD in winter). That
-    ratio absorbs the known level gap between the 50-station average and CPC's. Earlier days are
-    never touched, so history and the backtest are unchanged. Added rows carry ``source = "cpc_fill"``.
-    """
+    """Live only: fill days after the last station day with CPC estimates, scaled by the trailing station/CPC ratio.
+    Earlier days are never touched, so history and the backtest are unchanged."""
     dd = daily_dd.assign(source=daily_dd.get("source", "ghcn"))
     last = dd["date"].max()
     rows = []
@@ -264,16 +191,8 @@ def _monthly_with_yoy(df: pd.DataFrame, col: str) -> pd.DataFrame:
 
 
 def weekly_pipeline_flows(flows: pd.DataFrame, releases: pd.DataFrame) -> pd.DataFrame:
-    """Net storage injection seen in pipeline postings, summed over each storage week, per EIA region.
-
-    ``flows`` is ingest's pipeline_storage_daily table; ``releases`` has
-    week_ending, release_at. STRICT point-in-time rule: a week gets a value
-    only if all 7 of its gas days were posted strictly before that week's
-    release. A week with any late (re-posted) day is NaN rather than built
-    from data analysts could not have seen.
-
-    Returns week_ending, flow_<region>_bcf columns, flow_available_at.
-    """
+    """Net storage injection from pipeline postings, summed per storage week and EIA region.
+    A week gets a value only if all 7 gas days were posted before its release; otherwise NaN."""
     f = flows.assign(week_ending=storage_week_ending(flows["gas_day"])).merge(releases, on="week_ending")
     on_time = f.groupby(["week_ending", "gas_day"])[["available_at", "release_at"]].apply(
         lambda g: bool((g["available_at"] < g["release_at"]).all())).rename("on_time").reset_index()
@@ -288,11 +207,7 @@ def weekly_pipeline_flows(flows: pd.DataFrame, releases: pd.DataFrame) -> pd.Dat
 
 
 def weekly_power_burn(power_daily: pd.DataFrame, region: str = "US48") -> pd.DataFrame:
-    """Gas burned for power (EIA-930), summed over each storage week (gas days Fri-Thu).
-
-    A week needs all 7 days, else NaN. Adds the change vs the same week last
-    year. Returns week_ending, power_burn_bcf, power_burn_yoy_bcf, power_available_at.
-    """
+    """Gas burned for power (EIA-930) per storage week, plus the change vs the same week last year. Needs all 7 days."""
     p = power_daily[power_daily["region"] == region]
     p = p.assign(week_ending=storage_week_ending(p["date"]))
     wk = p.groupby("week_ending").agg(power_burn_bcf=("gas_burn_bcf", "sum"), n=("date", "nunique"),
@@ -303,12 +218,8 @@ def weekly_power_burn(power_daily: pd.DataFrame, region: str = "US48") -> pd.Dat
 
 
 def weekly_northern_storage(nng_daily: pd.DataFrame, releases: pd.DataFrame) -> pd.DataFrame:
-    """Northern Natural Gas net scheduled storage injection (system area, Final A.M.), summed over each storage week.
-
-    Same strict rule as the Transco flows: a week gets a value only if all 7 gas days exist and were posted
-    strictly before that week's release; otherwise NaN (never zero; model.run falls back to the baseline).
-    Returns week_ending, nng_net_bcf, nng_available_at.
-    """
+    """Northern Natural Gas net scheduled storage per storage week.
+    Same rule as Transco: all 7 days posted before release, else NaN (never zero; the model then uses the baseline)."""
     d = nng_daily.assign(week_ending=storage_week_ending(nng_daily["gas_day"])).merge(releases, on="week_ending")
     d = d[d["available_at"] < d["release_at"]]
     wk = d.groupby("week_ending").agg(net_mmbtu=("net_mmbtu", "sum"), n=("gas_day", "nunique"),
@@ -354,22 +265,9 @@ def assemble_features(
     steo_vintages: pd.DataFrame | None = None,
     northern_daily: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Pure builder: one row per report week with target_bcf and point-in-time features.
-
-    Every feature group carries a ``*_available_at`` column, and the table is
-    checked with ``pit.assert_no_lookahead`` before it is returned.
-
-      weather   report-week HDD/CDD per region, L48 change vs same week last year
-      storage   last week's printed change; same week last year's printed change;
-                last week's first-reported level vs last year and vs 5-year average
-      supply    (optional) latest *published* Natural Gas Monthly production / LNG exports, ~3 months old
-      flows     (optional) net storage injection in public pipeline postings, per EIA region
-      power     (optional) gas burned for power (EIA-930), weekly total and change vs last year
-      steo      (optional) EIA's monthly supply/demand estimates (STEO), latest release before the report
-      calendar  week of year as sin/cos
-      northern  (optional) Northern Natural Gas net scheduled storage, weeks fully posted before release
-                (added last: XGBoost samples columns per tree, so column order is part of the model)
-    """
+    """Build one row per report week: target plus weather, storage, flows, power, STEO, calendar and Northern features.
+    Each group carries ``*_available_at``, checked by ``pit.assert_no_lookahead`` before return.
+    Column order matters: XGBoost samples columns per tree."""
     t = target.copy()
     if sample_start is not None:
         full = t

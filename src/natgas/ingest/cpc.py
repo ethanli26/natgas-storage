@@ -1,18 +1,5 @@
-"""NOAA CPC population-weighted daily degree days: a live fallback when GHCN-Daily runs late.
-
-The model's weather comes from 50 GHCN-Daily stations (``ingest/noaa.py``). Live, GHCN can lag
-4+ days (2026-10-12: newest day 10-07), which leaves the report week incomplete and the model
-refuses to forecast. CPC publishes CONUS and census-division degree days sooner (that same
-morning its file ran to 10-09). This module downloads CPC; ``features.fill_weather_gaps`` uses
-it ONLY for days after GHCN's last day, so the backtest (GHCN complete) is unchanged.
-
-Source: ``https://ftp.cpc.ncep.noaa.gov/htdocs/degree_days/weighted/daily_data/<year>/
-Population.{Heating,Cooling}.txt``: pipe-separated, a header row of yyyymmdd dates, one row per
-region (census divisions 1-9, then CONUS). Values are whole degree days.
-
-Not known: whether CPC revises recent days. Each run keeps a dated copy of the current year's
-files under ``raw/cpc/vintages/`` so revisions can be measured later.
-"""
+"""NOAA CPC population-weighted daily degree days, used live only for days GHCN hasn't posted yet.
+Whether CPC revises recent days is unmeasured; dated copies are kept under raw/cpc/vintages/."""
 from __future__ import annotations
 
 import logging

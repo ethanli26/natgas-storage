@@ -1,20 +1,5 @@
-"""EIA Short-Term Energy Outlook (STEO): monthly vintages of EIA's own supply/demand estimates.
-
-Why: the monthly EIA series (Natural Gas Monthly) arrive ~2-3 months late. Each
-STEO release instead carries EIA's estimate of the *previous* month (labelled
-"historical") and a forecast of the current one. Every release is archived as
-its own workbook, so we can rebuild exactly what EIA said at the time:
-point-in-time by construction.
-
-Source: https://www.eia.gov/outlooks/steo/archives/<mon><yy>_base.xls[x]
-(.xls through 2013, .xlsx after), sheet ``5atab`` "U.S. Natural Gas Supply,
-Consumption, and Inventories", Bcf/d. Row labels are EIA series IDs.
-
-POINT-IN-TIME: a workbook doesn't state its public release date. Newer ones state
-the "modeling and analysis completion" date; release follows within a week, so
-``available_at = completion + 7 days``. Older ones only state the forecast month,
-so ``available_at = the 20th of that month`` (STEO is normally out by the ~12th).
-"""
+"""EIA STEO archive workbooks (table 5a) as monthly vintages of EIA's supply/demand estimates.
+Caveat: release dates are not stated; ``available_at`` = completion date + 7 days, or the 20th for older workbooks."""
 from __future__ import annotations
 
 import logging

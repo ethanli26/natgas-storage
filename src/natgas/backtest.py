@@ -1,36 +1,6 @@
-"""Stage 4: backtest. Two separate questions.
-
-A. Forecast accuracy. Does our forecast beat the naive baselines, and how
-   close does it get to consensus?
-   * MAE, RMSE, and bias per model, overall and by season (withdrawal
-     Nov-Mar vs injection Apr-Oct; winter errors are several times larger)
-   * Diebold-Mariano style test on the loss difference (OLS of
-     d_t = e1^2 - e2^2 on a constant with Newey-West errors, via statsmodels)
-   * vs consensus: MAE of ours vs consensus on weeks that have both, and
-     whether (ours - consensus) predicts the sign of (actual - consensus).
-     That second test is what matters for trading.
-
-B. Price reaction. How does Henry Hub move against the surprise?
-       reaction_t = a + b * surprise_t + e_t    (HC3-robust errors)
-   Expect b < 0: a bigger injection than expected (positive surprise) is bearish.
-
-MEASUREMENT RISKS in the price window (these bite harder than modeling choices):
-  * Spot vs futures timing. Henry Hub spot (RNGWHHD) is next-day gas traded
-    mostly in the morning, largely *before* the 10:30 release, so Thursday's
-    spot mostly does not reflect the report. Futures settle at 2:30 pm ET,
-    after the release. With futures: prior settle -> release-day settle.
-    With spot only: prior day -> the next trading day after release.
-  * EIA futures end 2024-04-05. Use nymex_c1 before that; after it, spot or
-    user-supplied settles (ingest.manual.load_futures_settles).
-  * Contract rolls. nymex_c1 is continuous, so it jumps contracts at expiry.
-    Drop (or switch to c2 for) any window that straddles a roll.
-  * Friday spot is usually for weekend-plus-Monday delivery and trades at a
-    weekend discount that has nothing to do with storage.
-  * Holiday releases (Wed noon, Fri, Mon). Build every window from
-    ``release_at``, never from "Thursday".
-  * Daily data also carries every other piece of news that day (weather-model
-    updates above all), so expect a modest R^2 even if the effect is real.
-"""
+"""Stage 4: forecast accuracy (vs naive baselines and consensus) and futures price reaction to the surprise.
+Caveats: EIA futures end 2024-04-05, windows that straddle a contract roll are dropped, and every window is
+built from ``release_at`` so holiday releases are handled."""
 from __future__ import annotations
 
 import logging
@@ -54,14 +24,9 @@ def _metrics(err: pd.Series) -> dict:
 
 
 def forecast_accuracy(forecasts: pd.DataFrame, consensus: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Error metrics per model, overall, by season and by year, on ONE common set of weeks.
-
-    error = actual - forecast (positive = the print came in above the forecast).
-    ``consensus`` (week_ending, consensus) is scored like any other forecast.
-    Only weeks where every forecast exists are kept, so rows are comparable.
-    Returns long format: model, group, bucket, n, bias, std, mae, rmse.
-    """
-    models = [c for c in ("naive_ly", "naive_trend", "baseline", "model") if c in forecasts]
+    """Error metrics (actual - forecast) per model, overall, by season and by year.
+    Scored on one common set of weeks where every forecast exists. Returns long format."""
+    models = [c for c in ("naive_ly", "naive_trend", "naive_5y", "baseline", "model") if c in forecasts]
     df = forecasts.copy()
     if consensus is not None:
         df = df.merge(consensus[["week_ending", "consensus"]], on="week_ending", how="left")
@@ -93,11 +58,7 @@ def diebold_mariano(e1: pd.Series, e2: pd.Series, lags: int = 4) -> dict:
 
 
 def direction_vs_consensus(df: pd.DataFrame, model: str = "model") -> dict:
-    """Does sign(model - consensus) call the sign of the surprise (actual - consensus)?
-
-    This is the trading question: when we disagree with the street, are we right
-    more often than a coin flip? Ties (either difference 0) are dropped.
-    """
+    """When the model and consensus disagree, how often does the model call the surprise sign? Ties are dropped."""
     from scipy.stats import binomtest
 
     lean = np.sign(df[model] - df["consensus"])
@@ -110,12 +71,8 @@ def direction_vs_consensus(df: pd.DataFrame, model: str = "model") -> dict:
 
 
 def front_month_expiries(start: str, end: str) -> pd.DatetimeIndex:
-    """Last trading day of each NYMEX Henry Hub contract: 3 business days before the delivery month.
-
-    Uses US federal holidays as the business-day calendar, a close (not exact)
-    match to the exchange calendar. Only used to flag windows that may straddle
-    a roll, so an occasional one-day miss costs a dropped or kept week, not a bias.
-    """
+    """Last trading day of each NYMEX NG contract (3 business days before delivery).
+    Uses US federal holidays, close to but not exactly the exchange calendar; only used to flag rolls."""
     from pandas.tseries.holiday import USFederalHolidayCalendar
     from pandas.tseries.offsets import CustomBusinessDay
 
@@ -126,17 +83,8 @@ def front_month_expiries(start: str, end: str) -> pd.DatetimeIndex:
 
 def reaction_window(prices: pd.DataFrame, calendar: pd.DataFrame, series: str = "nymex_c1",
                     after_offset: int = 0) -> pd.DataFrame:
-    """Per release: price at the last close before the release day and at a close after the release.
-
-    ``after_offset=0`` uses the release-day close: right for futures, which
-    settle at 2:30 pm ET, after a 10:30 or noon release. Use 1 for Henry Hub
-    spot, which trades mostly before the release (the reaction shows next day).
-    Windows are built from ``release_at``, so holiday releases (Wed noon, Mon) are handled.
-
-    Returns week_ending, release_at, series, date_before, date_after, px_before,
-    px_after, reaction (px_after - px_before, $/MMBtu), reaction_pct (log return, %),
-    straddles_roll (the front-month contract changes inside the window).
-    """
+    """Per release: price at the last close before the release day and at a close after it.
+    ``after_offset=0`` for futures (settle after the release), 1 for spot (trades mostly before it)."""
     px = prices.loc[prices["series"] == series].set_index("date")["price_usd_mmbtu"].sort_index()
     days = px.index
     rel_day = calendar["release_at"].dt.tz_localize(None).dt.normalize()
@@ -162,16 +110,8 @@ INTRADAY_HORIZONS_MIN = (1, 5, 15, 30, 60)
 
 def intraday_reaction(bars: pd.DataFrame, calendar: pd.DataFrame, series: str = "NG.c.0",
                       horizons: tuple[int, ...] = INTRADAY_HORIZONS_MIN, max_stale_min: int = 10) -> pd.DataFrame:
-    """Minute-by-minute price reaction to each release, from 1-minute bars.
-
-    ``bars``: index = bar start time (tz-aware), columns series, instrument_id, close. A bar
-    stamped 10:29 covers 10:29:00-10:29:59, so its close is the last trade *before* a 10:30
-    release; the price "k minutes after" is the close of the bar starting at release + k - 1.
-    Missing minutes (no trades) fall back to the last earlier bar, at most ``max_stale_min`` old.
-
-    Returns week_ending, release_at, px_pre, px_<k>m and ret_<k>m (log %, vs px_pre) per horizon,
-    and ``roll`` (the continuous contract changed inside the window: drop those rows).
-    """
+    """Minute-by-minute price reaction to each release from 1-minute bars (bar stamped 10:29 = last trade before 10:30).
+    Missing minutes fall back to the last earlier bar, at most ``max_stale_min`` old. Rows with a roll are flagged."""
     b = bars[bars["series"] == series].sort_index()
     t = b.index.tz_convert("UTC")
     close, inst = b["close"].to_numpy(), b["instrument_id"].to_numpy()
@@ -230,12 +170,8 @@ def price_reaction_regression(df: pd.DataFrame, x_cols: list[str] | str = "surpr
 
 
 def price_reaction_report(prices: pd.DataFrame, consensus: pd.DataFrame) -> str:
-    """Markdown: does Henry Hub futures react to the surprise, and does the survey skew predict the move?
-
-    skew = survey average - survey median (positive: a few analysts guessed high).
-    Futures (NYMEX front month, EIA data) end 2024-04-05, so this covers 2009 to then.
-    Windows that straddle a contract roll are dropped.
-    """
+    """Markdown: does the front-month future react to the surprise, and does the survey skew predict the move?
+    Futures from EIA data end 2024-04-05; windows that straddle a contract roll are dropped."""
     from scipy.stats import binomtest
 
     cal = consensus.assign(skew=consensus["survey_avg"] - consensus["consensus"])
@@ -295,9 +231,9 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
     """Markdown: model vs consensus vs naive, overall / by season / by year, plus the two significance tests."""
     acc = forecast_accuracy(forecasts, consensus)
     df = forecasts.merge(consensus[["week_ending", "consensus"]], on="week_ending").dropna(
-        subset=["actual_bcf", "naive_ly", "naive_trend", "baseline", "model", "consensus"])
-    err = {m: df["actual_bcf"] - df[m] for m in ("model", "baseline", "consensus", "naive_ly", "naive_trend")}
-    order = ["model", "baseline", "consensus", "naive_ly", "naive_trend"]
+        subset=["actual_bcf", "naive_ly", "naive_trend", "naive_5y", "baseline", "model", "consensus"])
+    err = {m: df["actual_bcf"] - df[m] for m in ("model", "baseline", "consensus", "naive_5y", "naive_ly", "naive_trend")}
+    order = ["model", "baseline", "consensus", "naive_5y", "naive_ly", "naive_trend"]
 
     def pivot(group, stat):
         t = acc[acc["group"] == group].pivot(index="bucket", columns="model", values=stat)[order]
@@ -308,7 +244,7 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
     by_year = pivot("year", "rmse").merge(
         acc[(acc["group"] == "year") & (acc["model"] == "model")][["bucket", "n"]].rename(columns={"bucket": "year"}), on="year")
     dm = pd.DataFrame([{"comparison": f"model vs {b}", **diebold_mariano(err["model"], err[b])}
-                       for b in ("baseline", "consensus", "naive_ly", "naive_trend")])
+                       for b in ("baseline", "consensus", "naive_5y", "naive_ly", "naive_trend")])
     dm["p"] = dm["p"].map(lambda v: "<0.001" if v < 0.001 else f"{v:.3f}")
     dirn = direction_vs_consensus(df)
 
@@ -323,12 +259,14 @@ def accuracy_report(forecasts: pd.DataFrame, consensus: pd.DataFrame, settings: 
         "`model` = the official model (ridge with one penalty per feature group + XGBoost on its residuals, with Northern "
         "Natural Gas storage schedules, + recent-error correction), blind to consensus; `baseline` = the frozen "
         "pre-Northern model (one ridge penalty, no Northern), kept as the benchmark and the fallback; "
-        "`consensus` is the survey median; `naive_ly` = same week last year; "
+        "`consensus` is the survey median; `naive_5y` = 5-year average (mean printed change of the same storage week "
+        "in each of the 5 prior years, matched by calendar date); `naive_ly` = same week last year; "
         "`naive_trend` = naive_ly + mean YoY gap of the last 4 released reports.",
         "",
         "Safeguards: (1) point-in-time features, every input published strictly before release "
         "(`assert_no_lookahead`, `assert_no_target_leak`); (2) expanding walk-forward, retrained every week "
-        "on reports released before the test week only. Hyperparameters fixed, not tuned on this period.",
+        "on reports released before the test week only. Settings were chosen on 2013-2018, which is inside this "
+        "window; 2019-2026 is outside that choice.",
         "",
         "## Overall", "", _fmt_table(overall), "",
         "## RMSE by season", "", _fmt_table(by_season), "",

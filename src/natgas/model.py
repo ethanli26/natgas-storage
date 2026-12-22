@@ -1,57 +1,6 @@
-"""Stage 3: model. Forecast the weekly storage change as printed on release day.
-
-Models, simplest first. A fancier model has to beat the simple ones out of
-sample to earn its place:
-
-  1. naive_same_week_last_year   forecast(t) = target(t - 52 weeks)
-  2. naive_with_trend            same week last year + the average
-                                 (this year - last year) gap over the last
-                                 ``lookback_weeks`` reports. The gap soaks
-                                 up structural shifts such as higher
-                                 production or new LNG capacity.
-  3. XGBoost                     weather + supply + storage-state features
-                                 -> storage change (kept as a comparison model)
-  4. hybrid (the main model)     ridge regression first, then shallow XGBoost
-                                 trees fitted to what ridge missed. Ridge carries
-                                 the big, roughly linear weather effect and can
-                                 extrapolate to record-cold weeks (trees can't go
-                                 beyond the training range: in the coldest 5% of
-                                 weeks plain XGBoost under-forecast withdrawals by
-                                 ~15 Bcf); the trees learn only the leftovers.
-                                 Chosen 2026-10-13 on 2013-2018 only, then scored on
-                                 unseen 2019-2026: RMSE 12.9 vs 14.4 for XGBoost.
-  5. official = hybrid + Northern Natural Gas storage schedules + one ridge penalty per
-     feature group (weather 3, balance 30, flows 10), plus the recent-error correction.
-     Promoted 2026-10-13 as a recorded exception after repeated experimentation on
-     2019-26 (that period informed many tests, so it is "outside the selection
-     period", not untouched): 2013-18 12.68 -> 12.15, 2019-26 12.24 -> 11.70 RMSE.
-     The pre-Northern model (one penalty of 10, no Northern) is FROZEN as ``baseline``:
-     scored every run, and used as the forecast when a week's Northern data is missing.
-
-The main model is BLIND to consensus. Consensus is the benchmark it is
-scored against in the backtest (``pit.assert_no_target_leak`` enforces this).
-A consensus-blend model is a separate, optional phase two.
-
-Hyperparameters are FIXED below, chosen once before any walk-forward result
-was seen, and are not tuned on the scored period.
-
-Validation is walk-forward only. For each test week, train on every week
-whose number was *released before* the test week's release, predict the one
-test week, then step forward. Never use a random K-fold split: neighbouring
-weeks share weather regimes, so a random split lets the model learn from
-the weeks around the test week and overstates skill badly.
-
-LOOKAHEAD RISKS in this stage:
-  * Tuning hyperparameters on the full sample and then reporting walk-forward
-    results. That leaks through the researcher. Tune inside each training
-    window, or on a pre-period you never report on.
-  * Early stopping on the test week. If you early-stop, hold out the *end*
-    of the training window.
-  * The "recent trend" in naive_with_trend must only use reports released
-    before the test release.
-  * Train/test by release_at, not week_ending. Holiday shifts can make them
-    disagree near year-end.
-"""
+"""Stage 3: walk-forward forecasts. Main model: ridge, then shallow XGBoost on ridge's residuals,
+plus a recent-error correction. Baselines: same week last year, + trend, 5-year average, frozen pre-Northern model.
+Settings were chosen on 2013-2018, which is inside the scored window; 2019-2026 is outside that choice."""
 from __future__ import annotations
 
 import logging
@@ -71,7 +20,6 @@ GBM_PARAMS = dict(
     min_child_weight=5, reg_lambda=1.0, seed=0, nthread=1,
 )
 GBM_ROUNDS = 400
-MODELS = ["naive_ly", "naive_trend", "model"]
 RIDGE_ALPHA = 10.0        # the frozen baseline's single penalty (and the scikit-learn cross-check)
 # Penalty per feature group (official model). Chosen 2026-10-13 on 2013-18 only from {3,10,30}^3, a broad plateau
 # (weather 0.3-3 x balance 30-100 all within 0.07 RMSE); frozen before Northern was added.
@@ -102,11 +50,7 @@ def naive_same_week_last_year(target: pd.DataFrame) -> pd.DataFrame:
 
 
 def naive_with_trend(target: pd.DataFrame, lookback_weeks: int = 4) -> pd.DataFrame:
-    """Same week last year plus the mean year-over-year gap of the last ``lookback_weeks`` *released* reports.
-
-    The gap is attached with ``pit.asof_before`` on release_at, so a report
-    published at the same moment as the test week (2023-11-16) is not used.
-    """
+    """Same week last year plus the mean year-over-year gap of the last ``lookback_weeks`` released reports."""
     t = target.sort_values("release_at").reset_index(drop=True)
     ly = naive_same_week_last_year(t)["forecast_bcf"]
     gaps = pd.DataFrame({"available_at": t["release_at"],
@@ -118,16 +62,36 @@ def naive_with_trend(target: pd.DataFrame, lookback_weeks: int = 4) -> pd.DataFr
     return pd.DataFrame({"week_ending": joined["week_ending"].values, "forecast_bcf": fc.values})
 
 
+FIVE_YEARS = 5
+
+
+def naive_five_year_average(target: pd.DataFrame) -> pd.DataFrame:
+    """Mean printed change of the same storage week in each of the 5 prior years (all 5 required).
+    Prior weeks are matched by nearest calendar date, not 364-day steps, which drift."""
+    t = target.sort_values("week_ending").reset_index(drop=True)
+    hist = (t.dropna(subset=["target_bcf"])
+             .rename(columns={"week_ending": "hist_week", "release_at": "hist_release", "target_bcf": "hist_bcf"})
+             [["hist_week", "hist_release", "hist_bcf"]])
+    years = []
+    for k in range(1, FIVE_YEARS + 1):
+        q = pd.DataFrame({"week_ending": t["week_ending"], "release_at": t["release_at"],
+                          "lookup": t["week_ending"] - pd.DateOffset(years=k)}).sort_values("lookup")
+        m = pd.merge_asof(q, hist, left_on="lookup", right_on="hist_week",
+                          direction="nearest", tolerance=pd.Timedelta(days=3))
+        used = m["hist_bcf"].notna()
+        if not (m.loc[used, "hist_release"] < m.loc[used, "release_at"]).all():
+            raise pit.LookaheadError("naive_five_year_average used a report not released before the test week")
+        years.append(m.set_index("week_ending")["hist_bcf"].rename(k))
+    avg = pd.concat(years, axis=1)
+    fc = avg.mean(axis=1).where(avg.notna().all(axis=1))
+    return pd.DataFrame({"week_ending": t["week_ending"].values,
+                         "forecast_bcf": t["week_ending"].map(fc).values})
+
+
 def walk_forward_splits(
     release_at: pd.Series, min_train_weeks: int = 156, step_weeks: int = 1
 ) -> Iterator[tuple[np.ndarray, np.ndarray]]:
-    """Yield (train_idx, test_idx) positions with an expanding window.
-
-    Guarantee (tested in tests/test_pit.py): every training row's release_at
-    is strictly before every test row's release_at. ``min_train_weeks=156``
-    (3 years) means the model has seen each season a few times before it is
-    scored. Rows released at the same moment (2023-11-16) never train each other.
-    """
+    """Expanding-window splits: every training row is released strictly before the test row (tested)."""
     r = pd.Series(release_at).reset_index(drop=True)
     order = np.argsort(r.values, kind="stable")
     for start in range(min_train_weeks, len(order), step_weeks):
@@ -138,12 +102,7 @@ def walk_forward_splits(
 
 
 def fit_gbm(X: pd.DataFrame, y: pd.Series, params: dict | None = None, rounds: int = GBM_ROUNDS):
-    """Fit an xgboost ``Booster`` (native API, so no scikit-learn dependency).
-
-    Shallow trees plus a small learning rate: a few hundred weekly rows can't
-    support a deep model. NaN features are handled natively (xgboost learns a
-    default branch).
-    """
+    """Fit an xgboost Booster with the native API. NaN features go down a learned default branch."""
     import xgboost as xgb
 
     return xgb.train(params or GBM_PARAMS, xgb.DMatrix(X, label=y), num_boost_round=rounds)
@@ -167,13 +126,8 @@ def ridge_group(col: str) -> str:
 
 
 class Ridge:
-    """Standardized ridge regression with winter interactions, robust to missing features.
-
-    Fit on the training window only: features with < RIDGE_MIN_OBS observations are dropped,
-    gaps are filled with the training median plus a missing-value flag, and test values are
-    clipped to +-RIDGE_CLIP standard deviations. Each column's penalty comes from its group
-    (``ridge_group``); the intercept is not penalized.
-    """
+    """Standardized ridge with winter interactions, one penalty per feature group, intercept unpenalized.
+    Fit on the training window: sparse features dropped, gaps median-filled with a flag, test values clipped."""
 
     def __init__(self, alphas: dict[str, float] | None = None):
         self.alphas = alphas or RIDGE_GROUP_ALPHAS
@@ -223,13 +177,8 @@ def walk_forward_forecast(
     params: dict | None = None, rounds: int | None = None, kind: str = "hybrid",
     ridge_alphas: dict[str, float] | None = None,
 ) -> pd.DataFrame:
-    """Retrain every week on all reports released before it, predict that week.
-
-    ``kind``: "hybrid" (main model: ridge + trees on its residuals) or "gbm" (plain XGBoost).
-    ``params``/``rounds`` override the tree settings (tests use small, fast ones).
-    ``ridge_alphas``: penalty per group (default RIDGE_GROUP_ALPHAS; the frozen baseline uses BASELINE_RIDGE_ALPHAS).
-    Returns week_ending, release_at, model, n_train (rows before the first scored week are absent).
-    """
+    """Retrain every week on all reports released before it and predict that week.
+    ``kind``: "hybrid" (main) or "gbm" (plain XGBoost, kept for the extrapolation test)."""
     if kind not in ("hybrid", "gbm"):
         raise ValueError(f"unknown model kind {kind!r}")
     pit.assert_no_target_leak(feature_cols)
@@ -257,11 +206,8 @@ def walk_forward_forecast(
 
 def recent_error_correction(fc: pd.DataFrame, raw_col: str = "model_raw", lam: float = CORRECTION_LAMBDA,
                             halflife: float = CORRECTION_HALFLIFE_WEEKS) -> pd.Series:
-    """For each week: lam x exponentially weighted mean of the raw model's misses on reports released
-    strictly before this week's release. Point-in-time by construction: a miss is only known once its
-    report is out, and reports released at the same moment (2023-11-16) never see each other.
-    Returns the correction (0 where no earlier miss exists), aligned with ``fc``.
-    """
+    """lam x exponentially weighted mean of the raw model's misses on reports released before this week.
+    Returns the correction (0 where no earlier miss exists), aligned with ``fc``."""
     order = fc.sort_values("release_at")
     miss = (order["actual_bcf"] - order[raw_col]).to_numpy()
     rel = order["release_at"].to_numpy()
@@ -296,18 +242,8 @@ NORTHERN_COLS_PREFIX = "nng_"
 
 
 def run(settings: Settings) -> pd.DataFrame:
-    """Stage entry point: writes data/processed/forecasts.parquet.
-
-    Columns: week_ending, release_at, actual_bcf, naive_ly, naive_trend,
-      model_raw / correction / model   the official model (hybrid with Northern storage schedules and group
-                                       penalties, + recent-error correction); model = model_raw + correction
-      baseline_raw / baseline          the frozen pre-Northern model (one ridge penalty, no Northern), + correction:
-                                       the benchmark the official model must keep beating, and its fallback
-      model_source                     "main", or "fallback" when a week that should have Northern data lacks it
-                                       (a missing or late gas day): then model = baseline, never Northern = 0
-      n_train
-    The naive baselines use the whole printed history (2003 on), which is all information from before each release.
-    """
+    """Stage entry point: writes data/processed/forecasts.parquet (naive baselines, model, frozen baseline).
+    If a week's Northern data is missing or late, ``model`` falls back to the baseline (``model_source`` = fallback)."""
     d = settings.processed_dir
     features = pd.read_parquet(d / "features_weekly.parquet")
     history = pd.read_parquet(d / "target_weekly.parquet")  # Bloomberg prints + newer EIA prints + pending weeks
@@ -319,7 +255,8 @@ def run(settings: Settings) -> pd.DataFrame:
     wf = walk_forward_forecast(features, cols, settings.min_train_weeks)
     wb = walk_forward_forecast(features, base_cols, settings.min_train_weeks, ridge_alphas=BASELINE_RIDGE_ALPHAS)
     out = features[["week_ending", "release_at", "target_bcf"]].rename(columns={"target_bcf": "actual_bcf"})
-    for name, fc in (("naive_ly", naive_same_week_last_year(history)), ("naive_trend", naive_with_trend(history))):
+    for name, fc in (("naive_ly", naive_same_week_last_year(history)), ("naive_trend", naive_with_trend(history)),
+                     ("naive_5y", naive_five_year_average(history))):
         out = out.merge(fc.rename(columns={"forecast_bcf": name}), on="week_ending", how="left")
     out = out.merge(wf.drop(columns="release_at").rename(columns={"model": "model_raw"}), on="week_ending", how="left")
     out = out.merge(wb[["week_ending", "model"]].rename(columns={"model": "baseline_raw"}), on="week_ending", how="left")

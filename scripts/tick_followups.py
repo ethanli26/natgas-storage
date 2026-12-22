@@ -1,14 +1,5 @@
-"""Tick follow-ups: pre-release leakage, when the market actually reacts, and whether the follow-through is tradable.
-
-Needs the local Databento trades (scripts/databento_event_ticks.py) and the consensus table. Writes
-reports/tick_followups.md, which is gitignored because the surprise comes from licensed Bloomberg data.
-
-    python scripts/tick_followups.py
-
-Sign convention: surprise > 0 is bearish, so a negative coefficient means price moved with the surprise.
-Trade test: one contract ($10 per tick), fills cross the spread via aggressor-flagged trades, no fees. There are no
-quotes in this data, so queue position and size are not modelled.
-"""
+"""Tick follow-ups: pre-release leakage, reaction start, follow-through. Writes reports/tick_followups.md.
+That file is gitignored because the surprise comes from licensed Bloomberg data. No quotes or fees modelled."""
 from __future__ import annotations
 
 from itertools import product

@@ -1,25 +1,6 @@
-"""Daily collection of pipeline storage postings. COLLECTION ONLY: no retraining, no forecast changes.
-
-    python -m natgas.collect                 # what the launchd job runs (scripts/collector/)
-    python -m natgas.collect --lookback 30   # wider catch-up after a long absence
-
-Each run looks back ``--lookback`` days (default 14) and saves every posting not yet in the raw store, so runs
-missed while the Mac slept are caught up on the next run. Sources:
-
-  northern  Northern Natural Gas OAC, Final A.M. cycle, one file per gas day (ingest.northern)
-  egts      EGTS OAC, Intraday 3 cycle, one file per gas day (ingest.egts)
-
-Snapshots are immutable: every response is saved byte-for-byte under data/raw/ with its UTC retrieval time, URL
-and parameters in manifest.jsonl, and files are never overwritten (raw_store). Responses are validated (gas day,
-cycle, storage row present and unique, not an HTML/login page) before being saved; a failure is logged, never
-saved as data.
-
-Logs (gitignored):
-  data/raw/collector/runs.jsonl     one JSON line per source per run: saved / already / gaps / errors
-  data/raw/collector/problems.log   human-readable: errors, and gaps (a gas day older than GAP_AFTER_DAYS with no
-                                    valid posting after the run; may be unrecoverable)
-Exit code 1 if any source raised errors, so launchd's own log also shows a failed run.
-"""
+"""Daily collection of Northern and EGTS storage postings (collection only, never changes a forecast).
+Run ``python -m natgas.collect [--lookback N]``. Files are saved byte-for-byte and never overwritten;
+invalid responses are logged to data/raw/collector/, not saved."""
 from __future__ import annotations
 
 import argparse

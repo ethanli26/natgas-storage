@@ -1,24 +1,5 @@
-"""The EIA release calendar: the anchor for every point-in-time decision.
-
-The Weekly Natural Gas Storage Report (WNGSR) for the storage week ending on
-Friday F (gas days Fri F-7 through Thu F-1) is normally published the following
-Thursday, F + 6 days, at 10:30 a.m. Eastern. That release timestamp answers
-two questions for each report:
-
-  1. Features: what could we have known? Only data with
-     ``available_at < release_at``.
-  2. Price backtest: when did the market learn the number? The reaction
-     window has to straddle ``release_at``.
-
-Holidays move the release (e.g. Thanksgiving -> Wednesday 12:00, a Tuesday
-holiday -> Friday 10:30). Guessing those shifts from a rule would be wrong
-some weeks, so the exceptions are transcribed from EIA's own published
-schedule in ``config/release_calendar.csv``.
-
-LOOKAHEAD RISK: a wrong release date matters little for weather features
-(the week's weather is final days before either date), but it can shift the
-price-reaction window by a full trading day, measuring the wrong day's move.
-"""
+"""EIA release calendar: normally Thursday 10:30 ET, six days after the storage week's Friday.
+Holiday shifts come from config/release_calendar.csv, not a rule."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -30,12 +11,7 @@ STANDARD_RELEASE_OFFSET = pd.Timedelta(days=6, hours=10, minutes=30)  # Fri 00:0
 
 
 def week_ending_for_release(release_date) -> pd.Timestamp:
-    """Return the storage week (its Friday) that a given release date reports on.
-
-    Rule: the most recent Friday on or before ``release_date - 5 days``. This
-    holds for every exception EIA has published, including Monday
-    2025-12-29, which reported the week ending Friday 2025-12-19.
-    """
+    """Storage week (its Friday) a release reports on: the latest Friday on or before release date - 5 days."""
     d = pd.Timestamp(release_date).normalize() - pd.Timedelta(days=5)
     return d - pd.Timedelta(days=(d.weekday() - 4) % 7)  # weekday 4 = Friday
 
@@ -61,19 +37,7 @@ def load_overrides(path: str | Path) -> pd.DataFrame:
 
 
 def build_release_calendar(week_endings, overrides: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Build the release timestamp for each storage week.
-
-    Parameters
-    ----------
-    week_endings : iterable of dates
-        Storage-week end dates (must all be Fridays, as EIA reports them).
-    overrides : DataFrame from ``load_overrides``, optional
-        Holiday exceptions. Without it every week gets the Thursday default.
-
-    Returns
-    -------
-    DataFrame with week_ending, release_at (tz-aware ET), is_holiday_shift, holiday.
-    """
+    """Release timestamp (tz-aware ET) for each storage-week Friday, with holiday overrides applied."""
     weeks = pd.to_datetime(pd.Series(sorted(set(pd.to_datetime(list(week_endings)))), name="week_ending"))
     not_friday = weeks[weeks.dt.weekday != 4]
     if len(not_friday):

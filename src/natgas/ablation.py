@@ -1,19 +1,5 @@
-"""Driver ablation: what each data source adds, measured the same way every time.
-
-    python -m natgas.pipeline ablation        # ~15 min; writes reports/ablation.md and reports/ablation.csv
-
-A ladder of feature sets, each one adding a driver to the previous step. Every step
-is the same walk-forward main model (model.walk_forward_forecast, the ridge + XGBoost hybrid: retrained weekly on
-reports released before the test week) and every step is scored on the SAME weeks,
-so differences come from the features alone. Consensus is scored on those weeks too.
-
-Two windows: all scored weeks, and 2019 on (every driver exists from 2019; earlier
-weeks see NaN for the newer drivers, which XGBoost handles as missing).
-
-Not in the ladder (they change definitions, not features, or were one-off tests),
-see README: the storage-week definition (Sat-Fri -> gas days Fri-Thu), and the
-Databento futures-price features (tested 2026-10-12, no gain, dropped).
-"""
+"""Driver ablation: add one data source at a time to the main model, score every step on the same weeks.
+Run ``python -m natgas.pipeline ablation`` (~15 min). Scored on all weeks and on 2019 on, when every source exists."""
 from __future__ import annotations
 
 import logging

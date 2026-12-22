@@ -1,17 +1,5 @@
-"""The raw data store: every download is saved untouched before any parsing.
-
-Layout:
-    data/raw/<source>/<dataset>/<dataset>__<tag>__<YYYYmmddTHHMMSSZ>[__pNN].<ext>
-    data/raw/manifest.jsonl   one JSON line per saved file (url, params, sha256, size)
-
-* Files are never overwritten. A re-download creates a new timestamped file,
-  so earlier vintages survive. That matters because EIA and NOAA both
-  revise history, and the old copy is the only record of what you knew then.
-* API keys are redacted from everything written to disk.
-* ``tag`` names the logical request (e.g. "2024" for a NOAA year, or
-  "from2020-01-01" for an EIA series pull). Multi-page responses share one
-  timestamp and are saved as __p00, __p01, and so on.
-"""
+"""Raw store: every download saved untouched as data/raw/<source>/<dataset>/<dataset>__<tag>__<UTC stamp>.<ext>.
+Files are never overwritten, API keys are redacted, and each file is logged in data/raw/manifest.jsonl."""
 from __future__ import annotations
 
 import hashlib

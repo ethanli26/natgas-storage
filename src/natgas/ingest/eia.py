@@ -1,37 +1,6 @@
-"""EIA ingestion: weekly storage, monthly production and LNG exports, daily Henry Hub.
-
-What gets pulled, and the point-in-time stamp (``available_at``) on each row:
-
-| processed file                    | source                                  | available_at                                   |
-|-----------------------------------|-----------------------------------------|------------------------------------------------|
-| eia_storage_weekly                | API natural-gas/stor/wkly (working gas) | that week's release (Thu 10:30 ET, holiday-adj)|
-| eia_wngsr_history                 | ir.eia.gov ngshistory.xls               | release, or download time if later revised     |
-| eia_wngsr_revisions               | ir.eia.gov revisions.xls                | that week's release (first-reported values)    |
-| eia_dry_production_monthly        | API natural-gas/prod/sum  N9070US2      | 1st of month M + 3                             |
-| eia_lng_exports_monthly           | API natural-gas/move/expc N9133US2      | 1st of month M + 3                             |
-| eia_henry_hub_daily               | API natural-gas/pri/fut RNGWHHD, RNGC1/2| start of the next day                          |
-
-Where the EIA data can't match the project spec (flagged in the README too):
-
-* LNG feedgas: the EIA API has no feedgas series; the daily feedgas numbers
-  in EIA's weekly update come from a licensed vendor. The closest free series
-  is monthly LNG exports, published about 2 months late. Feedgas runs roughly
-  10% above exports, since the liquefaction plants burn some as fuel.
-* Henry Hub futures: EIA stopped publishing NYMEX futures (RNGC1..4) after
-  2024-04-05. After that date only the daily spot price (RNGWHHD) exists.
-
-LOOKAHEAD RISKS handled here:
-* Revised storage. The API returns today's revised numbers. EIA's
-  revisions.xls keeps the value as first reported for every week from
-  2015-06 up to its latest revision event; comparing the two shows which
-  weeks changed (69 of them as of 2026-09). A revised value was not knowable
-  at the original release, so those rows get ``available_at`` = download
-  time, and the first-reported values are kept in ``eia_wngsr_revisions``.
-* Monthly publication lag. Production for June is published around the end
-  of August. Joining it to June storage weeks would leak about 2 months of
-  the future, so rows are stamped with the publication lag, not the month
-  they describe.
-"""
+"""EIA ingestion: weekly storage, first-reported levels, monthly supply, EIA-930 power and Henry Hub prices.
+Caveats: revised storage rows are stamped with the download time; monthly data is stamped with its publication lag;
+EIA has no daily LNG feedgas series and stopped publishing NYMEX futures after 2024-04-05."""
 from __future__ import annotations
 
 import json
@@ -114,12 +83,7 @@ def _api_start(settings: Settings, ds: EIADataset) -> str:
 
 
 def fetch_api(settings: Settings, ds: EIADataset, refresh: bool = False) -> list[Path]:
-    """Download every page for ``ds`` (or reuse a fresh cached copy). Returns raw page paths.
-
-    EIA revises history, so the whole series from ``start_date`` is
-    re-downloaded whenever the cache is older than ``cache_max_age_hours``.
-    The series are small, and each download is kept as its own vintage.
-    """
+    """Download every page for ``ds`` (or reuse a fresh cached copy). Each download is kept as its own vintage."""
     tag = f"from{_api_start(settings, ds)}"
     cached = raw_store.latest_group(settings.raw_dir, "eia", ds.name, tag)
     if cached and not refresh and raw_store.is_fresh(cached[0], settings.cache_max_age_hours):
@@ -243,13 +207,7 @@ def read_history_levels(path: Path) -> pd.DataFrame:
 
 
 def tidy_wngsr_revisions(path: Path, overrides: pd.DataFrame, latest_levels: pd.DataFrame) -> pd.DataFrame:
-    """First-reported levels, compared against today's values.
-
-    revisions.xls lists the level *as first reported* for every week from
-    2015-06-19 through EIA's most recent revision event (not only the weeks
-    that changed). Weeks after that event were never revised. ``was_revised``
-    marks rows where the first-reported and latest values differ.
-    """
+    """First-reported levels (2015-06-19 on) vs today's values; ``was_revised`` marks rows that differ."""
     wide = _read_wngsr_sheet(path, "original_data")
     long = _melt_regions(wide, "original_bcf", keep=["Explanation"]).rename(columns={"Explanation": "explanation"})
     long = long.dropna(subset=["original_bcf"])
@@ -313,13 +271,7 @@ def tidy_monthly(records: pd.DataFrame, lag_months: int, name: str) -> pd.DataFr
 
 
 def tidy_prices(records: pd.DataFrame) -> pd.DataFrame:
-    """Daily Henry Hub spot and front/second-month NYMEX futures, long format.
-
-    ``available_at`` is the start of the following day: conservative, since a
-    settle price isn't final until after the close. Prices are outcomes for
-    the reaction backtest and must never be features, but the stamp is here
-    in case someone adds price-based features later.
-    """
+    """Daily Henry Hub spot and NYMEX futures, long format. Outcomes for the backtest only, never features."""
     df = pd.DataFrame(
         {
             "date": pd.to_datetime(records["period"]),
@@ -333,13 +285,8 @@ def tidy_prices(records: pd.DataFrame) -> pd.DataFrame:
 
 
 def tidy_power(records: pd.DataFrame) -> pd.DataFrame:
-    """EIA-930 daily gas-fired generation -> date, region, gas_gen_mwh, gas_burn_bcf, available_at.
-
-    LOOKAHEAD NOTE: grid operators revise EIA-930 after the fact and the API
-    serves only today's values, so history is the latest vintage (revisions are
-    usually small). Every download is kept in data/raw/, so vintages accumulate
-    from now on. ``available_at`` = day + POWER_LAG_DAYS.
-    """
+    """EIA-930 daily gas-fired generation -> gas burn in Bcf. ``available_at`` = day + POWER_LAG_DAYS.
+    Caveat: grid operators revise EIA-930 and the API serves only today's values, so history is the latest vintage."""
     df = pd.DataFrame(
         {
             "date": pd.to_datetime(records["period"]),

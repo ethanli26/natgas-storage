@@ -62,6 +62,24 @@ def test_naive_trend_ignores_later_and_simultaneous_reports():
     pd.testing.assert_series_equal(a.loc[wk.iloc[:111]], b.loc[wk.iloc[:111]])
 
 
+def test_five_year_average_matches_same_week_by_calendar_date():
+    weeks = pd.date_range("2010-01-01", "2018-12-28", freq="7D")  # Fridays
+    t = pd.DataFrame({"week_ending": weeks,
+                      "release_at": (weeks + pd.Timedelta(days=6, hours=10, minutes=30)).tz_localize(ET),
+                      "target_bcf": np.arange(len(weeks), dtype=float)})
+    fc = model.naive_five_year_average(t).set_index("week_ending")["forecast_bcf"]
+    assert fc.loc[:"2014-12-26"].isna().all()  # needs all 5 prior years
+    wk = pd.Timestamp("2018-07-06")
+    idx = pd.Series(np.arange(len(weeks)), index=weeks)
+    expected = np.mean([idx.iloc[np.argmin(np.abs(weeks - (wk - pd.DateOffset(years=k))))] for k in range(1, 6)])
+    assert fc.loc[wk] == pytest.approx(expected)
+    # rewriting everything from 2018 on leaves every earlier 5-year average unchanged
+    t2 = t.copy()
+    t2.loc[t2["week_ending"] >= "2018-01-01", "target_bcf"] = 1e6
+    fc2 = model.naive_five_year_average(t2).set_index("week_ending")["forecast_bcf"]
+    pd.testing.assert_series_equal(fc.loc[:"2018-12-28"], fc2.loc[:"2018-12-28"])
+
+
 # ---- safeguard 1: point-in-time features ----------------------------------
 @pytest.mark.parametrize("col", ["target_bcf", "consensus", "consensus_lag1", "surprise_ma4", "actual", "survey_avg"])
 def test_target_and_consensus_are_never_features(col):

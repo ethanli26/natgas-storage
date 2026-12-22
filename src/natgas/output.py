@@ -1,24 +1,5 @@
-"""Stage 5: output. The weekly brief (reports/brief_<week_ending>.md).
-
-One page for the next EIA storage report (or, if none is pending, the latest one):
-  * the forecast: model, naive baselines, consensus when the survey is out, and the
-    model's lean (model - consensus)
-  * an honest track record: how the model and consensus have done walk-forward, and
-    how often the model's lean has called the surprise direction
-  * what a surprise has historically meant for price (backtest slope)
-  * drivers in plain English (rule-based, comparing with the same week last year)
-  * a data-status table: is every input complete and published before the release?
-
-The model refuses to forecast a week whose weather is incomplete (model.REQUIRED_INPUTS);
-the brief then says what is missing and when to re-run.
-
-Optional LLM step (off by default; ``[llm] enabled`` in config) is not wired:
-``build_llm_prompt`` / ``call_local_llm`` stay stubs. Anything an LLM writes must
-only rephrase the facts below, never produce numbers.
-
-LOOKAHEAD RISK: EIA's commentary for week t is published *with* the week-t number. A
-pre-release brief may only quote commentary from week t-1 or earlier.
-"""
+"""Stage 5: the weekly brief (reports/brief_<week_ending>.md): forecast, track record, drivers, data status.
+The model refuses to forecast a week with incomplete weather."""
 from __future__ import annotations
 
 import json
@@ -146,6 +127,8 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
               f"| frozen baseline (pre-Northern model) | "
               f"{f'{fc.baseline:+.0f}' if pd.notna(fc.get('baseline')) else 'n/a'} |",
               f"| consensus (survey median) | {cons_txt} |",
+              f"| 5-year average (same week, 5 prior years) | "
+              f"{f'{fc.naive_5y:+.0f}' if pd.notna(fc.get('naive_5y')) else 'n/a'} |",
               f"| same week last year | {fc['naive_ly']:+.0f} |",
               f"| same week last year + trend | {fc['naive_trend']:+.0f} |"]
     if not pending and pd.notna(fc.get("actual_bcf")):
@@ -183,26 +166,12 @@ def render_brief(row: pd.Series, fc: pd.Series, consensus_now: float, drivers: l
     return "\n".join(lines) + "\n"
 
 
-def build_llm_prompt(
-    forecast_row: pd.Series, features_row: pd.Series, prior_commentary: str, prior_commentary_at: pd.Timestamp
-) -> str:
-    """Assemble the facts-only prompt. Must assert prior_commentary_at < forecast_row.release_at."""
-    raise NotImplementedError("output.build_llm_prompt: optional step, not wired")
-
-
-def call_local_llm(prompt: str, settings: Settings) -> str:
-    """POST to Ollama (``settings.ollama_url``, model ``settings.llm_model``); return the text."""
-    raise NotImplementedError("output.call_local_llm: optional step, not wired")
-
-
 # ---------------------------------------------------------------------------
 # stage entry point
 # ---------------------------------------------------------------------------
 def record_live_forecast(settings: Settings, row: pd.Series, fc: pd.Series, now: pd.Timestamp) -> Path | None:
-    """Prospective record for a not-yet-released week: append to records/live_forecasts.csv and save the exact
-    inputs (every feature value and its available_at) to records/<week_ending>/<stamp>.json. records/ is tracked
-    in git, so each forecast is fixed before the number comes out. Returns the JSON path, or None if the week is
-    already released or has no model forecast."""
+    """Append a not-yet-released week's forecast to records/live_forecasts.csv and save its exact inputs as JSON.
+    Returns the JSON path, or None if the week is already released or has no forecast."""
     if pd.notna(fc.get("actual_bcf")) or pd.isna(fc.get("model")):
         return None
     root = settings.reports_dir.parent / "records"

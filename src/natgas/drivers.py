@@ -1,19 +1,6 @@
-"""Driver registry: every data source in one place, how it enters the model, and what it measured.
-
-One entry per source. ``prefixes`` are the feature-column prefixes the source produces;
-``tests/test_drivers.py`` fails if a model feature isn't claimed by exactly one driver, so this
-table can't drift from the code. The ablation ladder (``natgas.ablation``) is built from the
-drivers with ``ablation_step`` set, in that order.
-
-    python -m natgas.pipeline drivers      # prints the registry as a markdown table
-
-``status``:
-  model       a feature group in the current model
-  benchmark   target or consensus: scoring only, never a feature (pit.assert_no_target_leak)
-  backtest    used only to measure price reaction, never a feature
-  live-only   fills gaps for the live brief; history unchanged
-  dropped     tested walk-forward, no gain, removed (result kept here)
-"""
+"""Registry of every data source: how it enters the model, its point-in-time rule, and what it measured.
+tests/test_drivers.py fails if a model feature isn't claimed by exactly one driver. Print it with
+``python -m natgas.pipeline drivers``."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field

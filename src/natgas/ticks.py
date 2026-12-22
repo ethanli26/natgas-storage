@@ -1,20 +1,5 @@
-"""Tick-level price reaction: how fast NG futures price the storage surprise, second by second.
-
-The 1-minute section of the backtest shows most of the reaction is in the first minute; this
-looks inside it. Input is the local Databento pull from ``scripts/databento_event_ticks.py``
-(every trade from release - 5 min to release + 5 min, one file per continuous contract):
-
-    data/raw/databento/ng_c0_trades_eia_windows.parquet   front month (NG.c.0)
-    data/raw/databento/ng_c1_trades_eia_windows.parquet   second month (NG.c.1), optional
-
-Per release:
-  * contract: c0, unless c1 traded more volume in the 5 minutes BEFORE the release (expiry days,
-    when NG.c.0 still points at the dying contract). Chosen from pre-release data only.
-  * baseline: volume-weighted average price of trades in [release - 5 min, release).
-  * price at +h: the last trade at or before release + h (the baseline if nothing has traded yet).
-  * ret_<h>: 100 * log(price at +h / baseline).
-Then the same regression as the rest of the backtest at each horizon: ret = a + b * surprise.
-"""
+"""Tick-level price reaction: how fast NG futures price the storage surprise, from local Databento trades.
+Baseline is the pre-release VWAP; the contract is chosen from pre-release volume only."""
 from __future__ import annotations
 
 import logging
@@ -45,10 +30,7 @@ def last_trade_at(t: np.ndarray, p: np.ndarray, h: float) -> float:
 
 
 def next_aggressor_fill(t: np.ndarray, p: np.ndarray, side: np.ndarray, h: float, want: str) -> float:
-    """Price of the first trade strictly after ``h`` initiated by ``want`` ("B" buyer, "A" seller), else NaN.
-
-    A buy that crosses the spread is approximated by the next buyer-initiated trade, a sell by the next
-    seller-initiated one. No size, queue or fee effects."""
+    """Price of the first trade after ``h`` initiated by ``want`` ("B" or "A"), else NaN. No size, queue or fees."""
     idx = np.flatnonzero((t > h) & (side == want))
     return p[idx[0]] if len(idx) else np.nan
 

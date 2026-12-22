@@ -1,12 +1,5 @@
-"""Static charts for the README and reports: reports/figures/*.png.
-
-Colors: reference data-viz palette, light mode, validated for colorblind separation
-(blue/orange worst adjacent CVD dE 24.7). Actual values are neutral ink, never a series hue.
-One axis per chart; thin marks; recessive grid; legend plus direct labels.
-
-LICENSING NOTE: these charts plot the Bloomberg survey median. reports/ is gitignored;
-check Bloomberg's terms before publishing them anywhere public.
-"""
+"""Static charts written to reports/figures/ (gitignored).
+Licensing: some charts plot the Bloomberg survey median. Don't publish them."""
 from __future__ import annotations
 
 import logging
@@ -75,7 +68,7 @@ def error_by_year(forecasts: pd.DataFrame, consensus: pd.DataFrame, path) -> Non
     """RMSE per year, model vs consensus, same weeks."""
     d = forecasts.merge(consensus[["week_ending", "consensus"]], on="week_ending").dropna(
         subset=["actual_bcf", "model", "consensus"])
-    d = d[d["week_ending"].dt.year.map(d["week_ending"].dt.year.value_counts()) >= 26]  # skip stub years
+    d = d[d["week_ending"].dt.year.map(d["week_ending"].dt.year.value_counts()) >= 26]  # skip partial years
     yr = d.groupby(d["week_ending"].dt.year).apply(
         lambda g: pd.Series({"Model": np.sqrt(((g.actual_bcf - g.model) ** 2).mean()),
                              "Consensus": np.sqrt(((g.actual_bcf - g.consensus) ** 2).mean())}), include_groups=False)
